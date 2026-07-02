@@ -113,3 +113,71 @@ leveled_comment_do_test() ->
         {ok, [42], _},
         luerl:do(<<"--[=[ comment ]=] return 42">>, State)
     ).
+
+%% Long strings: content such as "]=" can sit immediately before a level-2
+%% close, "]==" before a level-3 close, and so on. Previously the body
+%% alternation could not reach the close through such a partial-close prefix
+%% and the whole literal fell apart into bracket/equals operator tokens.
+
+leveled_long_string_partial_close_test() ->
+    ?assertMatch(
+        {ok, [{'NAME', 1, <<"a">>}, {'=', 1}, {'LITERALSTRING', 1, <<"]=">>}], 2},
+        luerl_scan:string("a = [==[]=]==]\n")
+    ).
+
+leveled_long_string_nested_equals_test() ->
+    ?assertMatch(
+        {ok,
+         [{'NAME', 1, <<"a">>},
+          {'=', 1},
+          {'LITERALSTRING', 1, <<"[===[[=[]]=][====[]]===]===">>}],
+         2},
+        luerl_scan:string("a = [====[[===[[=[]]=][====[]]===]===]====]\n")
+    ).
+
+level4_long_string_test() ->
+    ?assertMatch(
+        {ok, [{'NAME', 1, <<"a">>}, {'=', 1}, {'LITERALSTRING', 1, <<"deep">>}], 2},
+        luerl_scan:string("a = [====[deep]====]\n")
+    ).
+
+%% UTF-8 *bytes* in a string literal pass straight through (em-dash U+2014 =
+%% bytes 226,128,148) — reference-Lua behaviour, and what callers get by
+%% feeding a binary (luerl:do/2 does binary_to_list/1).
+utf8_bytes_in_short_string_test() ->
+    ?assertMatch(
+        {ok, [{'LITERALSTRING', 1, <<226,128,148>>}], 1},
+        luerl_scan:string([$", 226, 128, 148, $"])
+    ).
+
+utf8_bytes_in_long_string_test() ->
+    ?assertMatch(
+        {ok, [{'LITERALSTRING', 1, <<226,128,148>>}], 1},
+        luerl_scan:string([$[, $[, 226, 128, 148, $], $]])
+    ).
+
+%% A raw Unicode *codepoint* (> 255) was never byte-encoded — the scanner now
+%% names that instead of the misleading generic "illegal string" / "illegal
+%% long string" reported at the wrong position. (8212 is the em-dash codepoint
+%% a unicode:characters_to_list/1 charlist would carry.)
+non_byte_codepoint_short_string_diagnostic_test() ->
+    ?assertMatch(
+        {error, {_, luerl_scan, {user, "invalid byte in string literal" ++ _}}, _},
+        luerl_scan:string([$", 8212, $"])
+    ).
+
+non_byte_codepoint_long_string_diagnostic_test() ->
+    ?assertMatch(
+        {error, {_, luerl_scan, {user, "invalid byte in string literal"}}, _},
+        luerl_scan:string([$[, $[, 8212, $], $]])
+    ).
+
+%% The \z escape skips ALL following whitespace including newlines — its whole
+%% purpose is continuing a string literal across lines (Lua 5.2+). Previously
+%% only spaces were skipped, so the surviving newline hit the raw-newline check
+%% and the literal errored.
+z_escape_skips_newlines_test() ->
+    ?assertMatch(
+        {ok, [{'NAME', 1, <<"a">>}, {'=', 1}, {'LITERALSTRING', 1, <<"xy">>}], 3},
+        luerl_scan:string("a = \"x\\z\n   y\"\n")
+    ).

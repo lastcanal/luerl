@@ -67,15 +67,19 @@ Rules.
 \'(\\.|\\\n|[^'\\])*\' :
 	string_token(TokenChars, TokenLen, TokenLine).
 %% Handle multi line strings, [[ ]], [=[ ]=], [==[ ]==]
-%% This gets a bit tedious as we have to each case separately.
+%% This gets a bit tedious as we have to each case separately. The optional
+%% suffixes are needed so content such as "]=" can appear immediately before a
+%% level-2 close, "]==" before a level-3 close, and so on.
 \[\[([^]]|\][^]])*\]\] :
 	long_string_token(TokenChars, TokenLen, 2, TokenLine).
-\[=\[([^]]|\](=[^]]|[^=]))*\]=\] :
+\[=\[([^]]|\](=[^]]|[^=]))*(\])?\]=\] :
 	long_string_token(TokenChars, TokenLen, 3, TokenLine).
-\[==\[([^]]|\](==[^]]|=[^=]|[^=]))*\]==\] :
+\[==\[([^]]|\](==[^]]|=[^=]|[^=]))*(\]=|\])?\]==\] :
 	long_string_token(TokenChars, TokenLen, 4, TokenLine).
-\[===\[([^]]|\](===[^]]|==[^=]|=[^=]|[^=]))*\]===\] :
+\[===\[([^]]|\](===[^]]|==[^=]|=[^=]|[^=]))*(\]==|\]=|\])?\]===\] :
 	long_string_token(TokenChars, TokenLen, 5, TokenLine).
+\[====\[([^]]|\](====[^]]|===[^=]|==[^=]|=[^=]|[^=]))*(\]===|\]==|\]=|\])?\]====\] :
+	long_string_token(TokenChars, TokenLen, 6, TokenLine).
 
 %% \[==\[([^]]|\]==[^]]|\]=[^=]|\][^=])*\]==\] :
 
@@ -425,6 +429,12 @@ string_chars([$\\ | Cs], Acc) ->
     string_bq_chars(Cs, Acc);
 string_chars([$\n | _], _Acc) ->
     throw(string_error);
+%% This scanner is byte-oriented (reference Lua copies literal bytes verbatim):
+%% feed it a UTF-8 binary, not a list of Unicode codepoints. A value > 255 is a
+%% codepoint that was never byte-encoded; name that instead of letting the later
+%% iolist_to_binary/1 raise badarg and surface a generic "illegal string".
+string_chars([C | _], _Acc) when C > 255 ->
+    throw({string_error,"invalid byte in string literal"});
 string_chars([C | Cs], Acc) ->
      string_chars(Cs, [C | Acc]);
 %% string_chars([C | Cs], Acc) when ?ASCII(C) ->
@@ -486,7 +496,14 @@ string_bq_chars_utf8([$}|Cs], Uchar, Acc) ->
 string_bq_chars_utf8(_Cs, _Uchar, _Acc) ->
     throw({string_error,"missing '}'"}).
 
+%% \z skips ALL following whitespace, including newlines — that is its whole
+%% purpose (continuing a string literal across lines, Lua 5.2+).
 skip_space([$\s|Cs]) -> skip_space(Cs);
+skip_space([$\t|Cs]) -> skip_space(Cs);
+skip_space([$\n|Cs]) -> skip_space(Cs);
+skip_space([$\r|Cs]) -> skip_space(Cs);
+skip_space([$\f|Cs]) -> skip_space(Cs);
+skip_space([$\v|Cs]) -> skip_space(Cs);
 skip_space(Cs) -> Cs.
 
 %% long_string_token(InputChars, Length, BracketLength, Line) ->
@@ -506,10 +523,15 @@ long_string_token(Cs0, Len, BrLen, Line) ->
         %% io:format("lst2 ~w ~w\n", [byte_size(String),String]),
         {token,{'LITERALSTRING',Line,String}}
     catch
-        _:_ ->
+        throw:{string_error,What} ->             %Specific error message
+            {error,What};
+        _:_ ->                                   %General error message
             {error,"illegal long string"}
     end.
 
+%% See string_chars/2: a value > 255 is an un-encoded codepoint, not a byte.
+long_string_chars([C | _], _Acc) when C > 255 ->
+    throw({string_error,"invalid byte in string literal"});
 long_string_chars([C | Cs], Acc) ->
     long_string_chars(Cs, [C|Acc]);
 %% long_string_chars([C | Cs], Acc) when ?ASCII(C) ->
