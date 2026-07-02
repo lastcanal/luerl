@@ -116,16 +116,47 @@ Rules.
 
 [\011-\015\s\240]+ : skip_token.		%Mirror Lua here
 
-%% Comments, either -- or --[[ ]].
+%% Comments, either -- or --[[ ]] (including the leveled --[=[ ]=] forms).
 %%--(\[([^[\n].*|\[\n|[^[\n].*|\n) : skip_token.
+%%
+%% NOTE leex picks the LONGEST match (rule order only breaks ties), so the
+%% line-comment rules must be UNABLE to match a long-comment opener: a line
+%% comment reaches `.*` and runs to end of line, which is longer than a
+%% closed long comment and would swallow any code after `]]`/`]=]` on the
+%% same line. That is why `--\[=*[^=[\n].*` below excludes BOTH `[` and `=`
+%% right after the bracket/equals prefix, so `--[[`, `--[=[`, `--[==[`, ...
+%% can only match the long-comment rules (or the unfinished-comment error).
+
+%% Long comments, --[[ ]] and leveled --[=[ ]=] up to --[====[ ]====].
+%% The optional pre-close suffixes let content such as "]=" appear
+%% immediately before a level-2 close, "]==" before a level-3 close, etc.
+--\[\[([^]]|\][^]])*\]\] : skip_token.
+--\[=\[([^]]|\](=[^]]|[^=]))*(\])?\]=\] : skip_token.
+--\[==\[([^]]|\](==[^]]|=[^=]|[^=]))*(\]=|\])?\]==\] : skip_token.
+--\[===\[([^]]|\](===[^]]|==[^=]|=[^=]|[^=]))*(\]==|\]=|\])?\]===\] : skip_token.
+--\[====\[([^]]|\](====[^]]|===[^=]|==[^=]|=[^=]|[^=]))*(\]===|\]==|\]=|\])?\]====\] : skip_token.
+%% Unfinished-comment errors. The leveled bodies are deliberately just
+%% [^]]* (stop at the FIRST `]`), NOT the full body alternation used by the
+%% closed rules above: at level >= 2 that alternation can consume straight
+%% through a real close (e.g. `\]==[^=]` eats "]==]") and keep matching to
+%% end of input, and leex's longest-match would then prefer the error rule
+%% over the closed-comment rule. With [^]]* the error rule can never reach
+%% past the first `]`, so a genuinely closed comment always out-matches it;
+%% it wins only when no close exists at all.
+--\[\[([^]]|\][^]])* : {error,"unfinished long comment"}.
+--\[=\[[^]]* : {error,"unfinished long comment"}.
+--\[==\[[^]]* : {error,"unfinished long comment"}.
+--\[===\[[^]]* : {error,"unfinished long comment"}.
+--\[====\[[^]]* : {error,"unfinished long comment"}.
+
+%% Line comments: `--` not followed by a long-bracket opener. `--[`, `--[=`,
+%% `--[==`, ... not followed by an opening `[` is an ordinary line comment
+%% too (as in reference Lua).
 --\n :		skip_token.
 --[^[\n].* :	skip_token.
---\[\n :	skip_token.
---\[[^[\n].* :	skip_token.
-
-%% Comment --ab ... yz  --ab([^y]|y[^z])*yz
---\[\[([^]]|\][^]])*\]\] : skip_token.
---\[\[([^]]|\][^]])* : {error,"unfinished long comment"}.
+--\[=*\n :	skip_token.
+--\[=*[^=[\n].* :	skip_token.
+--\[=* :	skip_token.
 
 %% Catch other illegal tokens.
 
