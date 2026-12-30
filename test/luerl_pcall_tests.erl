@@ -27,16 +27,11 @@ error_string_test() ->
     ?assertEqual([false,<<"boom">>], do(<<"return pcall(error, 'boom', 0)">>)).
 
 no_error_value_test() ->
-    ?assertEqual([false,<<"nil">>], do(<<"return pcall(error)">>)).
+    ?assertEqual([false,nil], do(<<"return pcall(error)">>)).
 
-%% The error value is made a string with its __tostring metamethod.
-%% What the metamethod does is kept.
-tostring_of_error_value_keeps_its_effects_test() ->
-    ?assertEqual([false,<<"an object">>,1],
-                 do(<<"local n = 0\n"
-                      "local e = setmetatable({}, {__tostring = function()\n"
-                      "  n = n + 1\n"
-                      "  return 'an object'\n"
-                      "end})\n"
-                      "local ok, msg = pcall(error, e)\n"
-                      "return ok, msg, n">>)).
+%% The error value comes back as it is, it is not made a string.
+error_value_is_returned_test() ->
+    ?assertEqual([false,true,7],
+                 do(<<"local e = {code = 7}\n"
+                      "local ok, v = pcall(error, e)\n"
+                      "return ok, v == e, v.code">>)).
