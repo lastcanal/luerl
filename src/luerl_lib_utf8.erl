@@ -98,19 +98,20 @@ bin_len(Bin0, Last, N) ->
 
 codepoint(_, [S|_], St) when is_binary(S), byte_size(S) =:= 0 ->
     {[],St};
-codepoint(_, As, St) ->
-    {Str,I,J} = codepoint_args(As, St),
+codepoint(_, As, St0) ->
+    {Str,I,J} = codepoint_args(As, St0),
     StrLen = byte_size(Str),
-    Ret = if I > J -> [];			%Do the same as Lua
-	     true ->
-		  Bin = binary_part(Str, I - 1, StrLen - I + 1),
-		  case bin_codepoint(Bin, StrLen - J, []) of
-		      {ok,Cps} -> Cps;
-		      {error,_} ->
-			  lua_error(<<"invalid UTF-8 code">>, St)
-		  end
-	  end,
-    {Ret,St}.
+    if I > J -> {[],St0};			%Do the same as Lua
+       true ->
+	    %% A unit of fuel for each byte from I to J, taken first.
+	    St1 = luerl_lib:use_fuel(J-I+1, St0),
+	    Bin = binary_part(Str, I - 1, StrLen - I + 1),
+	    case bin_codepoint(Bin, StrLen - J, []) of
+		{ok,Cps} -> {Cps,St1};
+		{error,_} ->
+		    lua_error(<<"invalid UTF-8 code">>, St1)
+	    end
+    end.
 
 bin_codepoint(Bin, Last, Cps) when byte_size(Bin) =< Last ->
     {ok,lists:reverse(Cps)};

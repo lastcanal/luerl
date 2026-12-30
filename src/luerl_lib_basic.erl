@@ -170,13 +170,20 @@ next(_, [#tref{}=Tref,K|_], St) ->
     end;
 next(_, As, St) -> badarg_error(next, As, St).
 
-next_index(I0, Arr, Dict, St) ->
-    case next_index_loop(I0+1, Arr, array:size(Arr)) of
-	{I1,V} -> {[I1,V],St};
+next_index(I0, Arr, Dict, St0) ->
+    %% Stepping over the holes in the array costs a unit of fuel a
+    %% slot, so we never look further than the fuel reaches.
+    End = next_index_end(I0+1, array:size(Arr), St0),
+    case next_index_loop(I0+1, Arr, End) of
+	{I1,V} -> {[I1,V],luerl_lib:use_fuel(I1-I0-1, St0)};
 	none ->
+	    St1 = luerl_lib:use_fuel(max(End-I0-1, 0), St0),
 	    %% Nothing in the array, take table instead.
-	    first_key(Dict, St)
+	    first_key(Dict, St1)
     end.
+
+next_index_end(_, Size, #luerl{fuel=infinity}) -> Size;
+next_index_end(I, Size, #luerl{fuel=Fuel}) -> min(Size, I+Fuel+1).
 
 next_index_loop(I, Arr, S) when I < S ->
     case array:get(I, Arr) of
@@ -370,13 +377,25 @@ dofile_ret({error,[{_,Mod,E}|_],_}, _As, St) ->
 
 %% Load string and files.
 
-load(_, As, St) ->
+%% What a byte of source costs in fuel when a script compiles a string
+%% (load and loadstring), paid before the compiler starts. Ordinary Lua
+%% compiles in the time of about 5 instructions a byte; generated code
+%% with very long statement lists or expressions takes several times
+%% that, as the compiler is not linear in them.
+-define(LOAD_FUEL, 32).
+
+load_fuel([S|_], St) when is_binary(S) ->
+    luerl_lib:use_fuel(byte_size(S) * ?LOAD_FUEL, St);
+load_fuel(_, St) -> St.
+
+load(_, As, St0) ->
+    St1 = load_fuel(As, St0),
     case luerl_lib:conv_list(As, [erl_string,lua_string,lua_string,lua_any]) of
         [S|_] ->
             %% Compile the string so it returns errors.
             Ret = luerl_comp:string(S, [verbose,return]),
-            load_ret(Ret, St);
-        error -> badarg_error(load, As, St)
+            load_ret(Ret, St1);
+        error -> badarg_error(load, As, St1)
     end.
 
 loadfile(_, As, St) ->
@@ -388,13 +407,14 @@ loadfile(_, As, St) ->
         error -> badarg_error(loadfile, As, St)
     end.
 
-loadstring(_, As, St) ->
+loadstring(_, As, St0) ->
+    St1 = load_fuel(As, St0),
     case luerl_lib:conv_list(As, [erl_string]) of
         [S] ->
             %% Compile the string so it returns errors.
             Ret = luerl_comp:string(S, [verbose,return]),
-            load_ret(Ret, St);
-        error -> badarg_error(loadstring, As, St)
+            load_ret(Ret, St1);
+        error -> badarg_error(loadstring, As, St1)
     end.
 
 load_ret({ok,Chunk}, St0) ->

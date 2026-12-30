@@ -77,6 +77,7 @@ or
 %% Limiting how many instructions a state may run
 -export([set_fuel/2,get_fuel/1]).
 -export([set_max_string/2,get_max_string/1]).
+-export([set_max_match_steps/2,get_max_match_steps/1]).
 
 ?DOC( """
 Create a new Lua state which is a fresh Lua VM instance.
@@ -1062,9 +1063,31 @@ in the error is still good: give it more fuel and it can be called
 again. The fuel is the atom `infinity`, the default, for no limit.
 
 The count is exact and the same from run to run, and
-`get_fuel/1` on the state a call returns says how much is left. Fuel
-counts instructions, not the work inside one: a library function is
-one call instruction however long it takes.
+`get_fuel/1` on the state a call returns says how much is left.
+
+A library function is one instruction however long it works, so the
+ones whose work the script decides with a number, a pattern or a
+string of source pay for it in the same fuel:
+
+- `string.find`, `match`, `gmatch` and `gsub`: a unit for each step of
+  the pattern matcher, one try of one pattern item at one position. A
+  plain find is not matched and costs nothing more.
+- `table.unpack`, `table.concat`, `string.byte`, `utf8.codepoint`: a
+  unit for each element, or byte of the string, in the range i..j.
+- `string.pack`, `unpack` and `packsize`: a unit for each byte of the
+  format.
+- `table.sort`: a unit for each comparison and each array slot.
+- `next`, and so `pairs`: a unit for each empty array slot it steps
+  over to reach the next element.
+- `load`, `loadstring`: 32 units for each byte of source.
+
+Where the size is known first it is taken first: with too little fuel
+left the function signals `out_of_fuel` before it has built anything,
+and the matcher stops at the step the fuel runs out. An error after
+that keeps what was taken, so `pcall` does not give it back. What is
+counted is values and steps, never the bytes of a string: how long one
+may be is what `set_max_string/2` limits. With no limit nothing is
+counted.
 
 The fuel is a part of the state. An Erlang function called from Lua
 which itself calls Lua code must return, or signal its error with, the
@@ -1121,3 +1144,33 @@ set_max_string(infinity, St) ->
 
 get_max_string(St) ->
     St#luerl.max_string.
+
+%% Pattern matcher step limit.
+%%
+%% A limit on the steps the pattern matcher may take in one call of
+%% string.find, match, gmatch or gsub (a step is one try of one pattern
+%% item at one position). A call that needs more raises
+%% {lua_error, pattern_too_complex, State}, the ordinary Lua error
+%% "pattern too complex", which pcall catches. The steps it did take
+%% are charged as fuel all the same. The atom 'infinity' (the default)
+%% means no limit: then only fuel, when it is set, stops a pattern
+%% that backtracks for ever.
+%%
+%% set_max_match_steps(Steps, State) -> State.
+%% get_max_match_steps(State) -> Steps.
+
+-spec set_max_match_steps(Steps, LuaState) -> LuaState when
+      Steps :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+set_max_match_steps(Steps, St) when is_integer(Steps), Steps >= 0 ->
+    St#luerl{max_match_steps=Steps};
+set_max_match_steps(infinity, St) ->
+    St#luerl{max_match_steps=infinity}.
+
+-spec get_max_match_steps(LuaState) -> Steps when
+      Steps :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+get_max_match_steps(St) ->
+    St#luerl.max_match_steps.

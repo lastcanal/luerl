@@ -46,7 +46,7 @@
 -export([conv_list/2,conv_list/3]).
 
 -export([tostring/2]).
--export([check_string_size/2]).
+-export([check_string_size/2,use_fuel/2]).
 
 -dialyzer({[no_return], [lua_error/2, badarg_error/3, badarith_error/3]}).
 
@@ -65,6 +65,19 @@ lua_error(E, St) -> error({lua_error,E,St}).
 
 check_string_size(Bytes, #luerl{max_string=Max}) when Bytes =< Max -> ok;
 check_string_size(_, St) -> lua_error(string_too_large, St).
+
+%% use_fuel(Units, State) -> State | no_return().
+%%  Take Units of fuel for work a library function does outside the
+%%  instruction loop (luerl:set_fuel/2 has the rule). Call it BEFORE
+%%  doing the work when its size is known, and keep the state it
+%%  returns: raising or returning with an older state gives the fuel
+%%  back.
+
+use_fuel(_, #luerl{fuel=infinity}=St) -> St;
+use_fuel(0, St) -> St;
+use_fuel(Units, #luerl{fuel=Fuel}=St) when Units =< Fuel ->
+    St#luerl{fuel=Fuel-Units};
+use_fuel(_, St) -> lua_error(out_of_fuel, St#luerl{fuel=0}).
 
 badarg_error(What, Args, St) -> lua_error({badarg,What,Args}, St). 
 

@@ -69,9 +69,9 @@ do_concat([#tref{}=Tref|As], St) ->
     case luerl_lib:conv_list(concat_args(As),
 			     [lua_string,lua_integer,lua_integer]) of
 	[Sep,I] ->
-	    {[do_concat(Arr, Dict, Sep, I, length_loop(Arr), St)],St};
+	    do_concat(Arr, Dict, Sep, I, length_loop(Arr), St);
 	[Sep,I,J] ->
-	    {[do_concat(Arr, Dict, Sep, I, J, St)],St};
+	    do_concat(Arr, Dict, Sep, I, J, St);
 	_ -> throw({error,{badarg,concat,As},St})
     end;
 do_concat(As, St) -> throw({error,{badarg,concat,As},St}).
@@ -82,13 +82,13 @@ do_concat(As, St) -> throw({error,{badarg,concat,As},St}).
 %%  Erlang.
 
 concat(Tref, Sep, I, St) ->
-    #table{a=Arr,d=Dict} = luerl_heap:get_table(Tref, St),
-    J = length_loop(Arr),
-    do_concat(Arr, Dict, Sep, I, J, St).
+    #table{a=Arr} = luerl_heap:get_table(Tref, St),
+    concat(Tref, Sep, I, length_loop(Arr), St).
 
 concat(Tref, Sep, I, J, St) ->
     #table{a=Arr,d=Dict} = luerl_heap:get_table(Tref, St),
-    do_concat(Arr, Dict, Sep, I, J, St).
+    {[Str],_} = do_concat(Arr, Dict, Sep, I, J, St), %No state to return
+    Str.
 
 test_concat(As) -> concat_args(As).
 
@@ -100,39 +100,42 @@ concat_args([Sep,I]) -> [Sep,I];
 concat_args([Sep,I,nil|_]) -> [Sep,I];
 concat_args([Sep,I,J|_]) -> [Sep,I,J].
 
-do_concat(Arr, Dict, Sep, I, J, St) ->
-    Conc = concat_table(Arr, Dict, I, J),
+do_concat(Arr, Dict, Sep, I, J, St0) ->
+    %% A unit of fuel for each element from I to J, taken first. The
+    %% errors after it are thrown with the state that has paid.
+    St1 = luerl_lib:use_fuel(max(J-I+1, 0), St0),
+    Conc = concat_table(Arr, Dict, I, J, St1),
     Size = iolist_size(Conc) + byte_size(Sep) * max(length(Conc) - 1, 0),
-    luerl_lib:check_string_size(Size, St),
-    concat_join(Conc, Sep).
+    luerl_lib:check_string_size(Size, St1),
+    {[concat_join(Conc, Sep)],St1}.
 
-concat_table(Arr, Dict, I, J) ->
-    concat_tab(Arr, Dict, I, J).
+concat_table(Arr, Dict, I, J, St) ->
+    concat_tab(Arr, Dict, I, J, St).
 
 %% This and unpack_loop are very similar.
 %% First scan over table up to 0 then the array. We have the indexes
 %% and limits as integers and explicitly use '==' to compare with
 %% float values in table.
 
-concat_tab(_, _, N, J) when N > J -> [];	%Done
-concat_tab(Arr, _, N, J) when N > 0 ->		%Done with table
-    concat_arr(Arr, N, J);
-concat_tab(Arr, Dict, N, J) ->
+concat_tab(_, _, N, J, _) when N > J -> [];	%Done
+concat_tab(Arr, _, N, J, St) when N > 0 ->	%Done with table
+    concat_arr(Arr, N, J, St);
+concat_tab(Arr, Dict, N, J, St) ->
     case ttdict:find(N, Dict) of
 	{ok,V} ->
 	    case luerl_lib:arg_to_list(V) of
-		error -> throw({error,{illegal_value,concat,V}});
-		S -> [S|concat_tab(Arr, Dict, N+1, J)]
+		error -> throw({error,{illegal_value,concat,V},St});
+		S -> [S|concat_tab(Arr, Dict, N+1, J, St)]
 	    end;
-	error -> throw({error,{illegal_value,concat,nil}})
+	error -> throw({error,{illegal_value,concat,nil},St})
     end.
 
-concat_arr(_, N, J) when N > J -> [];
-concat_arr(Arr, N, J) ->
+concat_arr(_, N, J, _) when N > J -> [];
+concat_arr(Arr, N, J, St) ->
     V = array:get(N, Arr),
     case luerl_lib:arg_to_list(V) of
-	error -> throw({error,{illegal_value,concat,V}});
-	S -> [S|concat_arr(Arr, N+1, J)]
+	error -> throw({error,{illegal_value,concat,V},St});
+	S -> [S|concat_arr(Arr, N+1, J, St)]
     end.
 
 concat_join([E], _) -> list_to_binary(E);
@@ -275,14 +278,13 @@ unpack(_, [#tref{}=Tref|As], St0) ->
 		J when is_integer(J) ->
 		    %% The length metamethod may have changed the table.
 		    #table{a=Arr,d=Dict} = luerl_heap:get_table(Tref, St1),
-		    {do_unpack(Arr, Dict, I, J),St1};
+		    do_unpack(Arr, Dict, I, J, St1);
 		error -> badarg_error(unpack, [Tref|As], St1)
 	    end;
 	[I,J] ->
 	    #table{a=Arr,d=Dict} = luerl_heap:get_table(Tref, St0),
-	    Unp = do_unpack(Arr, Dict, I, J),
 	    %% io:fwrite("unp: ~p\n", [{Arr,I,J,Start,Unp}]),
-	    {Unp,St0};
+	    do_unpack(Arr, Dict, I, J, St0);
 	error ->				%Not numbers
 	    badarg_error(unpack, [Tref|As], St0)
     end;
@@ -304,7 +306,10 @@ unpack_args([I,J|_]) -> [I,J].			%Only use two arguments
 %% and limits as integers and explicitly use '==' to compare with
 %% float values in table.
 
-do_unpack(Arr, Dict, I, J) -> unpack_tab(Arr, Dict, I, J).
+do_unpack(Arr, Dict, I, J, St0) ->
+    %% A unit of fuel for each value, taken before any is made.
+    St1 = luerl_lib:use_fuel(max(J-I+1, 0), St0),
+    {unpack_tab(Arr, Dict, I, J),St1}.
 
 unpack_tab(_, _, N, J) when N > J -> [];	%Done
 unpack_tab(Arr, _, N, J) when N > 0 ->		%Done with table
@@ -353,15 +358,18 @@ length_loop(I, Arr) ->
     end.
 
 %% sort(Table [,SortFun])
-%%  Sort the elements of the list after their values.
+%%  Sort the elements of the list after their values. It costs a unit
+%%  of fuel for each comparison, and one for each slot of the array as
+%%  that is made into a list and back.
 
 sort(_, [Tref], St0) when ?IS_TREF(Tref) ->
-    Comp = fun (A, B, St) -> lt_comp(A, B, St) end,
+    Comp = fun (A, B, St) -> lt_comp(A, B, luerl_lib:use_fuel(1, St)) end,
     St1 = do_sort(Comp, St0, Tref),
     {[],St1};
 sort(_, [Tref,Func|_], St0) when ?IS_TREF(Tref) ->
     Comp = fun (A, B, St) ->
-		   luerl_emul:functioncall(Func, [A,B], St)
+		   luerl_emul:functioncall(Func, [A,B],
+					   luerl_lib:use_fuel(1, St))
 	   end,
     St1 = do_sort(Comp, St0, Tref),
     {[],St1};
@@ -369,14 +377,15 @@ sort(_, As, St) -> badarg_error(sort, As, St).
 
 do_sort(Comp, St0, Tref) ->
     #table{a=Arr0} = T = luerl_heap:get_table(Tref, St0),
+    St1 = luerl_lib:use_fuel(array:size(Arr0), St0),
     case array:to_list(Arr0) of
-	[] -> St0;				%Nothing to do
+	[] -> St1;				%Nothing to do
 	[E0|Es0] ->
 	    %% 1st element index 0, skip it and then prepend it again
-	    {Es1,St1} = merge_sort(Comp, St0, Es0),
+	    {Es1,St2} = merge_sort(Comp, St1, Es0),
 	    Arr2 = array:from_list([E0|Es1], nil),
 	    %% io:fwrite("so: ~p\n", [{Arr0,Arr1,Arr2}]),
-	    luerl_heap:set_table(Tref, T#table{a=Arr2}, St1)
+	    luerl_heap:set_table(Tref, T#table{a=Arr2}, St2)
     end.
 
 %% lt_comp(O1, O2, State) -> {[Bool],State}.

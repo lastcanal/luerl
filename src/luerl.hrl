@@ -43,6 +43,7 @@
                 ccalls=0,                       %Depth of calls from Erlang
                 fuel=infinity,                  %Instructions left to run
                 max_string=infinity,            %Longest string built, in bytes
+                max_match_steps=infinity,       %Pattern matcher steps a call
                 private=#{}
                }).
 
