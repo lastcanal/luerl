@@ -34,6 +34,14 @@ run() ->
             io:format("catch error with os.getenv(\"HOME\") with sandbox~n", [])
     end,
 
+    %% Script runner with fuel. The loop is stopped where it is and
+    %% the state comes back, so we can see what it had done and go on.
+    {lua_error, out_of_fuel, FuelSt} =
+        luerl_sandbox:run("n = 0; while true do n = n + 1 end",
+                          #{max_fuel => 10000}, SbSt),
+    {ok, [N], _} = luerl_sandbox:run("return n", FuelSt),
+    io:format("out of fuel after ~p turns of the loop~n",[N]),
+
     %% Setting values.
     MaxReductions = 100,
     SpawnOpts = [{priority, low}],

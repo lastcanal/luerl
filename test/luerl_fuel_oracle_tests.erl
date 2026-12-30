@@ -1025,7 +1025,8 @@ api_cases() ->
               end
       end},
      {"luerl_sandbox:run",
-      fun (St) -> luerl_sandbox:run(Do, #{max_time => 5000}, St) end},
+      %% The sandbox gives a run fuel of its own unless told not to.
+      fun (St) -> luerl_sandbox:run(Do, #{max_time => 5000,max_fuel => none}, St) end},
      {"luerl_old:do",fun (St) -> luerl_old:do(Do, St) end},
      {"luerl_old:do which fails",fun (St) -> luerl_old:do(Fail, St) end},
      {"luerl_old:call_function",fun (St) -> luerl_old:call_function([loop], [1], St) end},

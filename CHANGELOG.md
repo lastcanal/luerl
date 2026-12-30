@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   left the call ends with the error `out_of_fuel`, which `pcall` does not
   catch. The count is exact, the state survives, and the caller can read how
   much was used. The default, `infinity`, is no limit.
+- `luerl_sandbox:run/3` takes `max_fuel`. When the fuel runs out the reply is
+  `{lua_error,out_of_fuel,State}`: the Lua code is stopped where it is and the
+  state comes back, where passing `max_time` or `max_reductions` kills the
+  process and loses it.
+
+### Changed
+
+- A `luerl_sandbox` run which is given none of `max_fuel`, `max_time` and
+  `max_reductions` now has fuel for 1000000 instructions as well as its 100
+  msecs. If it runs more than that it ends with `out_of_fuel` and its state,
+  where it used to run on to the end or to `{error,timeout}`. A run which is
+  given a limit of its own, and the old `run/4,5`, are as before.
 
 ### Fixed
 

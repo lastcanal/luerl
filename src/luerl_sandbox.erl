@@ -14,30 +14,52 @@
 
 %% File    : luerl_sandbox.erl
 %% Authors : Tyler Butchart
-%% Purpose : Reduction limiting luerl sandbox.
+%% Purpose : A sandbox for luerl which limits fuel, time and reductions.
 
 -module(luerl_sandbox).
 
 -include("luerl.hrl").
 
 ?MODULEDOC( """
-Sandboxed execution environment for Luerl with reduction counting.
-This module provides a way to run Lua code with controlled execution,
-limiting the number of reductions (computational steps) to prevent
-excessive resource consumption.
+Sandboxed execution environment for Luerl. This module provides a way
+to run Lua code with controlled execution, limiting how much it may
+run to prevent excessive resource consumption.
 
 The `ControlFlags` is a map or keyword list which can contain the
 following fields
 ```
-    #{max_time => MaxTime,              % 100 msecs
+    #{max_fuel => MaxFuel,              % 1000000, see below
+      max_time => MaxTime,              % 100 msecs
       max_reductions => MaxReds,        % none
       spawn_opts => SpawnOpts}          % []
 ```
-`MaxReds` limits the number of reductions (default no max) and
-`MaxTime` (default 100 msecs) limits the maximum time to run the
-string. `SpawnOpts` are spawn options to the process running the
-evaluation. The default values are shown as comments. Any other fields
-are ignored.
+`MaxFuel` is the number of instructions the Lua code may run, see
+`luerl:set_fuel/2`. `MaxTime` (default 100 msecs) limits the maximum
+time to run the string and `MaxReds` limits the number of reductions
+(default no max). `SpawnOpts` are spawn options to the process running
+the evaluation. The default values are shown as comments. Any other
+fields are ignored.
+
+A run which is given none of the three limits has the default ones:
+fuel for 1000000 instructions, with the 100 msecs behind it. A run
+which is given a limit of its own, `max_time` or `max_reductions`, is
+held to what it was given and gets fuel only if it says `max_fuel`, so
+callers from before there was fuel see no change.
+
+The limits end a run in different ways. Fuel is counted by the
+emulator itself, so when it runs out the Lua code is stopped where it
+is and the reply is `{lua_error,out_of_fuel,LuaState}`. The count is
+exact and the same from run to run, the state which comes back is
+whole and can be run again, and `luerl:get_fuel/1` on the state of any
+reply says how much was left. Time and reductions are watched from
+outside: when one of them is passed the process is killed and the
+reply, `{error,timeout}` or `{error,{reductions,Reds}}`, has no state.
+They are still what stops the work fuel does not count, which is
+everything a library function does inside its one instruction.
+
+Each run is given `MaxFuel` anew. With `max_fuel => none` the fuel of
+the state is left as it is, for a caller which sets it with
+`luerl:set_fuel/2` or wants no limit on instructions.
 """).
 
 -export([init/0,init/1,init/2,
@@ -71,6 +93,7 @@ are ignored.
 -type sandboxtable() :: [[atom()]].
 
 -define(MAX_TIME, 100).
+-define(MAX_FUEL, 1000000).
 
 %% Define IS_MAP/1 macro for is_map/1 bif.
 -ifdef(HAS_MAPS).
@@ -119,9 +142,20 @@ init(St0, [Path|Tail]) ->
   {ok,St1} = luerl:set_table_keys_dec(Path, ?SANDBOXED_VALUE, St0),
   init(St1, Tail).
 
-%% The default flags for running the sandboxed process.
-default_flags() ->
-    [{max_time, ?MAX_TIME},
+%% default_flags(Flags) -> Flags.
+%%  The default flags for running the sandboxed process. The default
+%%  fuel is for a run which was given no limit. A run which was given
+%%  one is from a caller who has chosen how to limit it, and may well
+%%  be from before there was fuel.
+
+default_flags(Flags) ->
+    Limits = [max_fuel,max_time,max_reductions],
+    MaxF = case lists:any(fun (L) -> proplists:is_defined(L, Flags) end, Limits) of
+               true -> none;
+               false -> ?MAX_FUEL
+           end,
+    [{max_fuel, MaxF},
+     {max_time, ?MAX_TIME},
      {max_reductions, none},
      {spawn_opts, []}].
 
@@ -158,7 +192,7 @@ Run the Lua expression controlled by the default `ControlFlags` in the
       Error :: term().
 
 run(S, St) ->
-   do_run(S, default_flags(), St).
+   do_run(S, default_flags([]), St).
 
 ?DOC( """
 Run the Lua expression controlled by the `ControlFlags` in the `LuaState`.
@@ -176,7 +210,7 @@ Run the Lua expression controlled by the `ControlFlags` in the `LuaState`.
 run(S, Flags, St) when ?IS_MAP(Flags) ->
     run(S, maps:to_list(Flags), St);
 run(S, Flags, #luerl{}=St) when is_list(Flags) ->
-    do_run(S, Flags ++ default_flags(), St);
+    do_run(S, Flags ++ default_flags(Flags), St);
 
 %% The old interface.
 run(S, St, MaxR) when is_integer(MaxR) ->
@@ -204,12 +238,15 @@ run(S, St, 0, Opts, MaxT) ->
     %% Need to get the old no reductions to the new no reductions.
     run(S, St, none, Opts, MaxT);
 run(S, St, MaxR, Opts, MaxT) ->
-    Flags = [{max_time,MaxT},{max_reductions,MaxR},{spawn_opts,Opts}],
+    %% The old interface has no fuel and is left as it was.
+    Flags = [{max_fuel,none},{max_time,MaxT},{max_reductions,MaxR},
+             {spawn_opts,Opts}],
     do_run(S, Flags, St).
 
-do_run(S, Flags, St) ->
+do_run(S, Flags, St0) ->
     MaxT = proplists:get_value(max_time, Flags),
     Opts = proplists:get_value(spawn_opts, Flags),
+    St = set_fuel(proplists:get_value(max_fuel, Flags), St0),
     Runner = start(self(), S, Opts, St),
     case proplists:get_value(max_reductions, Flags) of
         none ->
@@ -224,6 +261,14 @@ do_run(S, Flags, St) ->
         _Other ->
             exit(badarg)
     end.
+
+%% set_fuel(MaxFuel, State) -> State.
+%%  Each run gets its fuel anew. With none we leave what the state has.
+
+set_fuel(none, St) -> St;
+set_fuel(MaxF, St) when is_integer(MaxF), MaxF >= 0 ->
+    luerl:set_fuel(MaxF, St);
+set_fuel(_Other, _St) -> exit(badarg).
 
 start(Parent, S, Opts, St) ->
     spawn_opt(fun() ->

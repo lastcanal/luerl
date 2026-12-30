@@ -34,11 +34,12 @@ Create a new sandboxed state. If a state is given as an argument then that state
 
 Spawn a new process which runs the string `String` in `State` where the default sandbox state will be used if none is given. `Flags` is a map or keyword list which can contain the following fields
 
-    #{max_time => MaxTime,
+    #{max_fuel => MaxFuel,
+      max_time => MaxTime,
       max_reductions => MaxReds,
       spawn_opts => SpawnOpts}
 
-`MaxReds` limits the number of reductions and `MaxTime` (default 100 msecs) the time to run the string, `SpawnOpts` are spawn options to the process running the evaluation.
+`MaxFuel` (or `none`) is the number of instructions the string may run, 1000000 by default for a run which is given none of the three limits, `MaxReds` limits the number of reductions and `MaxTime` (default 100 msecs) the time to run the string, `SpawnOpts` are spawn options to the process running the evaluation. When the fuel runs out the result is `{lua_error, out_of_fuel, State}` and the state can be used again. When the time or the reductions do the process is killed and there is no state.
 
 ### **`run(String | Binary) -> {Result, State} | {error, Reason}.`**
 ### **`run(String | Binary, State) -> {Result, State} | {error, Reason}.`**
