@@ -55,6 +55,16 @@ loadfile_only_comments_test() ->
     State1 = luerl:init(),
     ?assertMatch({ok, _, _}, luerl:loadfile("./test/luerl_return_SUITE_data/only_comments.lua", State1)).
 
+short_circuit_operators_return_single_value_test() ->
+    State = luerl:init(),
+    Code = <<
+      "local function f() return 1,2,3 end\n"
+      "local a,b = 3 and f()\n"
+      "local c,d = false or f()\n"
+      "return a,b,c,d\n"
+    >>,
+    ?assertMatch({ok, [1, nil, 1, nil], _}, luerl:do(Code, State)).
+
 %% A reference put in the private store must survive a collection. It is
 %% unreachable from Lua by design, so if gc does not treat the store as a
 %% root it frees the table underneath and the next decode fails.
