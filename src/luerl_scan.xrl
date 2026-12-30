@@ -67,15 +67,19 @@ Rules.
 \'(\\.|\\\n|[^'\\])*\' :
 	string_token(TokenChars, TokenLen, TokenLine).
 %% Handle multi line strings, [[ ]], [=[ ]=], [==[ ]==]
-%% This gets a bit tedious as we have to each case separately.
+%% This gets a bit tedious as we have to each case separately. The optional
+%% suffixes are needed so content such as "]=" can appear immediately before a
+%% level-2 close, "]==" before a level-3 close, and so on.
 \[\[([^]]|\][^]])*\]\] :
 	long_string_token(TokenChars, TokenLen, 2, TokenLine).
-\[=\[([^]]|\](=[^]]|[^=]))*\]=\] :
+\[=\[([^]]|\](=[^]]|[^=]))*(\])?\]=\] :
 	long_string_token(TokenChars, TokenLen, 3, TokenLine).
-\[==\[([^]]|\](==[^]]|=[^=]|[^=]))*\]==\] :
+\[==\[([^]]|\](==[^]]|=[^=]|[^=]))*(\]=|\])?\]==\] :
 	long_string_token(TokenChars, TokenLen, 4, TokenLine).
-\[===\[([^]]|\](===[^]]|==[^=]|=[^=]|[^=]))*\]===\] :
+\[===\[([^]]|\](===[^]]|==[^=]|=[^=]|[^=]))*(\]==|\]=|\])?\]===\] :
 	long_string_token(TokenChars, TokenLen, 5, TokenLine).
+\[====\[([^]]|\](====[^]]|===[^=]|==[^=]|=[^=]|[^=]))*(\]===|\]==|\]=|\])?\]====\] :
+	long_string_token(TokenChars, TokenLen, 6, TokenLine).
 
 %% \[==\[([^]]|\]==[^]]|\]=[^=]|\][^=])*\]==\] :
 
@@ -116,16 +120,47 @@ Rules.
 
 [\011-\015\s\240]+ : skip_token.		%Mirror Lua here
 
-%% Comments, either -- or --[[ ]].
+%% Comments, either -- or --[[ ]] (including the leveled --[=[ ]=] forms).
 %%--(\[([^[\n].*|\[\n|[^[\n].*|\n) : skip_token.
+%%
+%% NOTE leex picks the LONGEST match (rule order only breaks ties), so the
+%% line-comment rules must be UNABLE to match a long-comment opener: a line
+%% comment reaches `.*` and runs to end of line, which is longer than a
+%% closed long comment and would swallow any code after `]]`/`]=]` on the
+%% same line. That is why `--\[=*[^=[\n].*` below excludes BOTH `[` and `=`
+%% right after the bracket/equals prefix, so `--[[`, `--[=[`, `--[==[`, ...
+%% can only match the long-comment rules (or the unfinished-comment error).
+
+%% Long comments, --[[ ]] and leveled --[=[ ]=] up to --[====[ ]====].
+%% The optional pre-close suffixes let content such as "]=" appear
+%% immediately before a level-2 close, "]==" before a level-3 close, etc.
+--\[\[([^]]|\][^]])*\]\] : skip_token.
+--\[=\[([^]]|\](=[^]]|[^=]))*(\])?\]=\] : skip_token.
+--\[==\[([^]]|\](==[^]]|=[^=]|[^=]))*(\]=|\])?\]==\] : skip_token.
+--\[===\[([^]]|\](===[^]]|==[^=]|=[^=]|[^=]))*(\]==|\]=|\])?\]===\] : skip_token.
+--\[====\[([^]]|\](====[^]]|===[^=]|==[^=]|=[^=]|[^=]))*(\]===|\]==|\]=|\])?\]====\] : skip_token.
+%% Unfinished-comment errors. The leveled bodies are deliberately just
+%% [^]]* (stop at the FIRST `]`), NOT the full body alternation used by the
+%% closed rules above: at level >= 2 that alternation can consume straight
+%% through a real close (e.g. `\]==[^=]` eats "]==]") and keep matching to
+%% end of input, and leex's longest-match would then prefer the error rule
+%% over the closed-comment rule. With [^]]* the error rule can never reach
+%% past the first `]`, so a genuinely closed comment always out-matches it;
+%% it wins only when no close exists at all.
+--\[\[([^]]|\][^]])* : {error,"unfinished long comment"}.
+--\[=\[[^]]* : {error,"unfinished long comment"}.
+--\[==\[[^]]* : {error,"unfinished long comment"}.
+--\[===\[[^]]* : {error,"unfinished long comment"}.
+--\[====\[[^]]* : {error,"unfinished long comment"}.
+
+%% Line comments: `--` not followed by a long-bracket opener. `--[`, `--[=`,
+%% `--[==`, ... not followed by an opening `[` is an ordinary line comment
+%% too (as in reference Lua).
 --\n :		skip_token.
 --[^[\n].* :	skip_token.
---\[\n :	skip_token.
---\[[^[\n].* :	skip_token.
-
-%% Comment --ab ... yz  --ab([^y]|y[^z])*yz
---\[\[([^]]|\][^]])*\]\] : skip_token.
---\[\[([^]]|\][^]])* : {error,"unfinished long comment"}.
+--\[=*\n :	skip_token.
+--\[=*[^=[\n].* :	skip_token.
+--\[=* :	skip_token.
 
 %% Catch other illegal tokens.
 
@@ -394,6 +429,12 @@ string_chars([$\\ | Cs], Acc) ->
     string_bq_chars(Cs, Acc);
 string_chars([$\n | _], _Acc) ->
     throw(string_error);
+%% This scanner is byte-oriented (reference Lua copies literal bytes verbatim):
+%% feed it a UTF-8 binary, not a list of Unicode codepoints. A value > 255 is a
+%% codepoint that was never byte-encoded; name that instead of letting the later
+%% iolist_to_binary/1 raise badarg and surface a generic "illegal string".
+string_chars([C | _], _Acc) when C > 255 ->
+    throw({string_error,"invalid byte in string literal"});
 string_chars([C | Cs], Acc) ->
      string_chars(Cs, [C | Acc]);
 %% string_chars([C | Cs], Acc) when ?ASCII(C) ->
@@ -455,7 +496,14 @@ string_bq_chars_utf8([$}|Cs], Uchar, Acc) ->
 string_bq_chars_utf8(_Cs, _Uchar, _Acc) ->
     throw({string_error,"missing '}'"}).
 
+%% \z skips ALL following whitespace, including newlines — that is its whole
+%% purpose (continuing a string literal across lines, Lua 5.2+).
 skip_space([$\s|Cs]) -> skip_space(Cs);
+skip_space([$\t|Cs]) -> skip_space(Cs);
+skip_space([$\n|Cs]) -> skip_space(Cs);
+skip_space([$\r|Cs]) -> skip_space(Cs);
+skip_space([$\f|Cs]) -> skip_space(Cs);
+skip_space([$\v|Cs]) -> skip_space(Cs);
 skip_space(Cs) -> Cs.
 
 %% long_string_token(InputChars, Length, BracketLength, Line) ->
@@ -475,10 +523,15 @@ long_string_token(Cs0, Len, BrLen, Line) ->
         %% io:format("lst2 ~w ~w\n", [byte_size(String),String]),
         {token,{'LITERALSTRING',Line,String}}
     catch
-        _:_ ->
+        throw:{string_error,What} ->             %Specific error message
+            {error,What};
+        _:_ ->                                   %General error message
             {error,"illegal long string"}
     end.
 
+%% See string_chars/2: a value > 255 is an un-encoded codepoint, not a byte.
+long_string_chars([C | _], _Acc) when C > 255 ->
+    throw({string_error,"invalid byte in string literal"});
 long_string_chars([C | Cs], Acc) ->
     long_string_chars(Cs, [C|Acc]);
 %% long_string_chars([C | Cs], Acc) when ?ASCII(C) ->
