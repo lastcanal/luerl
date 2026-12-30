@@ -41,6 +41,7 @@
                 trace_func=none,                %Trace function
                 trace_data,                     %Trace data
                 ccalls=0,                       %Depth of calls from Erlang
+                fuel=infinity,                  %Instructions left to run
                 private=#{}
                }).
 

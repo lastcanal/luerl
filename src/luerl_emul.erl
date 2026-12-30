@@ -363,30 +363,33 @@ emul(Is, St) ->
 %% emul(Is, Cont, Lvs, Stk, Env, Cs, St) ->
 %%     emul_1(Is, Cont, Lvs, Stk, Env, Cs, St).
 
-%% The tracing versions.
-emul([I|_]=Is, Cont, Lvs, Stk, Env, Cs, St) ->
-    ?ITRACE_DO(begin
-		   io:fwrite("Is:  ~p\n", [Is]),
-		   io:fwrite("Cnt: ~p\n", [Cont]),
-		   io:fwrite("Lvs: ~p\n", [Lvs]),
-		   io:fwrite("Env: ~p\n", [Env]),
-		   io:fwrite("Stk: ~p\n", [Stk]),
-		   io:fwrite("Cs:  ~p\n", [Cs]),
-		   io:fwrite("I: ~p\n", [I]),
-		   io:put_chars("--------\n")
-	       end),
+%% The tracing versions. They also do the fuel check. Fuel is
+%% 'infinity', the default, which is no limit and costs the one test
+%% in the first clause, or the number of instructions the state may
+%% still run. Each instruction takes one and when there are none left
+%% we signal an error. See luerl:set_fuel/2.
+
+emul(Is, Cont, Lvs, Stk, Env, Cs, #luerl{fuel=infinity}=St) ->
+    ?ITRACE_DO(itrace(Is, Cont, Lvs, Stk, Env, Cs)),
     emul_1(Is, Cont, Lvs, Stk, Env, Cs, St);
-emul([], Cont, Lvs, Stk, Env, Cs, St) ->
-    ?ITRACE_DO(begin
-		   io:fwrite("Is:  ~p\n", [[]]),
-		   io:fwrite("Cnt: ~p\n", [Cont]),
-		   io:fwrite("Lvs: ~p\n", [Lvs]),
-		   io:fwrite("Env: ~p\n", [Env]),
-		   io:fwrite("Stk: ~p\n", [Stk]),
-		   io:fwrite("Cs:  ~p\n", [Cs]),
-		   io:put_chars("--------\n")
-	       end),
-    emul_1([], Cont, Lvs, Stk, Env, Cs, St).
+emul(Is, Cont, Lvs, Stk, Env, Cs, #luerl{fuel=Fuel}=St) when Fuel > 0 ->
+    ?ITRACE_DO(itrace(Is, Cont, Lvs, Stk, Env, Cs)),
+    emul_1(Is, Cont, Lvs, Stk, Env, Cs, St#luerl{fuel=Fuel-1});
+emul(_Is, _Cont, _Lvs, Stk, _Env, Cs, St) ->
+    lua_error(out_of_fuel, St#luerl{stk=Stk,cs=Cs}).
+
+itrace(Is, Cont, Lvs, Stk, Env, Cs) ->
+    io:fwrite("Is:  ~p\n", [Is]),
+    io:fwrite("Cnt: ~p\n", [Cont]),
+    io:fwrite("Lvs: ~p\n", [Lvs]),
+    io:fwrite("Env: ~p\n", [Env]),
+    io:fwrite("Stk: ~p\n", [Stk]),
+    io:fwrite("Cs:  ~p\n", [Cs]),
+    case Is of
+        [I|_] -> io:fwrite("I: ~p\n", [I]);
+        [] -> ok
+    end,
+    io:put_chars("--------\n").
 
 %% itrace_print(Format, Args) ->
 %%     ?ITRACE_DO(io:fwrite(Format, Args)).

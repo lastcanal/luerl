@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Fuel, a limit on how many instructions a state may run: `luerl:set_fuel/2`
+  and `luerl:get_fuel/1`. Each instruction takes one unit and when none are
+  left the call ends with the error `out_of_fuel`, which `pcall` does not
+  catch. The count is exact, the state survives, and the caller can read how
+  much was used. The default, `infinity`, is no limit.
+
 ### Fixed
 
 - `luerl:call_function/3` with a path, and `luerl:call_method_dec/4`, exited

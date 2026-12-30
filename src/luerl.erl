@@ -74,6 +74,9 @@ or
 %% Storing and retrieving private data
 -export([put_private/3,get_private/2,delete_private/2]).
 
+%% Limiting how many instructions a state may run
+-export([set_fuel/2,get_fuel/1]).
+
 ?DOC( """
 Create a new Lua state which is a fresh Lua VM instance.
 """).
@@ -1046,3 +1049,46 @@ Delete the private value for `Key`.
 delete_private(Key, St) ->
     Private = maps:remove(Key, St#luerl.private),
     St#luerl{private=Private}.
+
+?DOC( """
+Give the state `Fuel`, a limit on how many instructions it may run.
+
+Each instruction the emulator runs takes one unit, whichever call
+into the state runs it. When there are none left the instruction is
+not run and the call ends with the error `out_of_fuel`, which `pcall`
+does not catch, so Lua code cannot carry on after its limit. The state
+in the error is still good: give it more fuel and it can be called
+again. The fuel is the atom `infinity`, the default, for no limit.
+
+The count is exact and the same from run to run, and
+`get_fuel/1` on the state a call returns says how much is left. Fuel
+counts instructions, not the work inside one: a library function is
+one call instruction however long it takes.
+
+The fuel is a part of the state. An Erlang function called from Lua
+which itself calls Lua code must return, or signal its error with, the
+state that code left. If it goes back to an earlier state it also gets
+back the fuel used since.
+""").
+?DOC( #{group => <<"Fuel functions">>} ).
+
+-spec set_fuel(Fuel, LuaState) -> LuaState when
+      Fuel :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+set_fuel(Fuel, St) when is_integer(Fuel), Fuel >= 0 ->
+    St#luerl{fuel=Fuel};
+set_fuel(infinity, St) ->
+    St#luerl{fuel=infinity}.
+
+?DOC( """
+Get the fuel the state has left, `infinity` when it has no limit.
+""").
+?DOC( #{group => <<"Fuel functions">>} ).
+
+-spec get_fuel(LuaState) -> Fuel when
+      Fuel :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+get_fuel(St) ->
+    St#luerl.fuel.

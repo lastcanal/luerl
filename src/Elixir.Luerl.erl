@@ -61,6 +61,9 @@ interpreter with state as the first argument for better pipe operator usage.
 %% Storing and retrieving private data
 -export([put_private/3,get_private/2,delete_private/2]).
 
+%% Limiting how many instructions a state may run
+-export([set_fuel/2,get_fuel/1]).
+
 ?DOC( #{equiv => luerl:init()} ).
 
 init() ->
@@ -289,3 +292,21 @@ delete_private(St, K) ->
         error:{badkey, _} ->
             St
     end.
+
+?DOC( #{equiv => luerl:set_fuel(Fuel, LuaState)} ).
+
+-spec set_fuel(LuaState, Fuel) -> LuaState when
+      Fuel :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+set_fuel(St, Fuel) ->
+    luerl:set_fuel(Fuel, St).
+
+?DOC( #{equiv => luerl:get_fuel(LuaState)} ).
+
+-spec get_fuel(LuaState) -> Fuel when
+      Fuel :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+get_fuel(St) ->
+    luerl:get_fuel(St).
