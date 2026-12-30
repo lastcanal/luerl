@@ -63,3 +63,12 @@ pcall_catches_test() ->
     ?assertMatch({ok,[false,7],_},
 		 luerl:do(<<"local ok = pcall(string.rep, 'x', 1001); return ok, 7">>,
 			  limited(1000))).
+
+%% No bytes, so no limit stops it: any number of empty strings is the
+%% empty string, and is not built out of that many pieces.
+rep_of_nothing_test() ->
+    Src = <<"return string.rep('', 1e15), string.rep('', 1e15, ''), "
+	    "string.rep('', 0), string.rep('x', 0, '')">>,
+    {Us,R} = timer:tc(fun () -> luerl:do(Src, luerl:init()) end),
+    ?assertMatch({ok,[<<>>,<<>>,<<>>,<<>>],_}, R),
+    ?assert(Us < 1000000).

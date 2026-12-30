@@ -477,7 +477,9 @@ rep(_, [_,_,_|_]=As, St) ->
             TotalSize = I * (byte_size(S) + byte_size(Sep)),
             Part = [Sep,S],
             luerl_lib:check_string_size(min(TotalSize - byte_size(Sep), MaxSize), St),
-            if TotalSize > MaxSize ->
+            if TotalSize =:= 0 ->               %Any number of nothing
+                    {[<<>>],St};
+               TotalSize > MaxSize ->
                     badarg_error(rep, As, St);
                I > 100 ->
                     %% For many repetitions.
