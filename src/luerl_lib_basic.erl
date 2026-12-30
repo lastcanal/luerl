@@ -400,13 +400,14 @@ pcall(_, [F|As], St0) ->
     catch
         %% Only catch Lua errors here, signal system errors.
         error:{lua_error,{error_call, Eas},St2} ->
-            Msg = case Eas of
-                      [E|_] ->
-                          {Str,_} = luerl_lib:tostring(E, St2),
-                          Str;
-                      [] -> <<"nil">>
-                  end,
-            {[false,Msg],St2};
+            %% The error value may have a __tostring metamethod, keep
+            %% the state it leaves.
+            case Eas of
+                [E|_] ->
+                    {Str,St3} = luerl_lib:tostring(E, St2),
+                    {[false,Str],St3};
+                [] -> {[false,<<"nil">>],St2}
+            end;
         error:{lua_error,E,St2} ->
             Msg = luerl_lib:format_error(E),
             {[false,Msg],St2}

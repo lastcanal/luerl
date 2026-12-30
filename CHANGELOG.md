@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `pcall` makes a string of the error value, which calls its `__tostring`
+  metamethod, and then went on in the state from before that call, so
+  everything the metamethod had done was undone.
 - A table whose `__index`, `__newindex` or `__call` is a table which leads
   back to itself, the simplest being `setmetatable(t, {__index = t})`, made
   an index of a missing key, or a call, never return. Such a chain is now
