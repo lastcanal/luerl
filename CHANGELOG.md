@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A library function used as its own metamethod, as in
+  `setmetatable(t, {__tostring = tostring})`, made `tostring(t)` call itself
+  until the memory was gone. Calls from Erlang functions into Lua code can
+  now be nested 200 deep, as in Lua, and then it is the error `C stack
+  overflow`.
 - `pcall` makes a string of the error value, which calls its `__tostring`
   metamethod, and then went on in the state from before that call, so
   everything the metamethod had done was undone.

@@ -21,9 +21,10 @@
 %% around but does mean that there will be more explicit fiddleling to
 %% get it right. See block/2 and functioncall/4 for examples of this.
 
-%% A limit which stops Lua code looping without running an instruction.
-%% It is the one Lua has.
+%% Limits which stop Lua code looping without running an instruction.
+%% They are the ones Lua has.
 -define(MAX_META_CHAIN, 2000).                  %Hops along a metamethod chain
+-define(MAX_CCALLS, 200).                       %Nested calls Erlang to Lua
 
 -record(luerl, {tabs,                           %Table table
                 envs,                           %Environment table
@@ -39,6 +40,7 @@
                 tag,                            %Unique tag
                 trace_func=none,                %Trace function
                 trace_data,                     %Trace data
+                ccalls=0,                       %Depth of calls from Erlang
                 private=#{}
                }).
 

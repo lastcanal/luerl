@@ -318,11 +318,29 @@ call(#erl_mfa{}=Func, Args, St0) ->             %Erlang function as MFA triplet
     {Ret,St1} = functioncall(Func, Args, St0),
     {Ret,St1}.
 
-functioncall(Func, Args, #luerl{stk=Stk}=St0) ->
+%%  This is how an Erlang function, a library function or one of the
+%%  caller's own, calls Lua code. If that code again calls an Erlang
+%%  function which calls Lua code we are nested here and using the
+%%  Erlang stack. Some Lua code is nothing else: with
+%%  setmetatable(t, {__tostring = tostring}) the call tostring(t) only
+%%  ever calls itself, without running an instruction, until the
+%%  memory is gone. So we count how deep we are and stop at
+%%  MAX_CCALLS, which is LUAI_MAXCCALLS in Lua, with the error Lua has.
+%%  An error which leaves here leaves in a state with the depth we
+%%  came in with, so the caller can go on with that state.
+
+functioncall(_, _, #luerl{ccalls=C}=St) when C >= ?MAX_CCALLS ->
+    lua_error(c_stack_overflow, St);
+functioncall(Func, Args, #luerl{stk=Stk,ccalls=C}=St0) ->
     Fr = #call_frame{func=Func,args=Args,lvs=[],env=[],is=[],cont=[]},
     Cs0 = [Fr],
-    {_Lvs,[Ret|_],_Env,Cs1,St1} = call_function(Func, Args, Stk, Cs0, St0),
-    {Ret,St1#luerl{stk=Stk,cs=Cs1}}.		%Reset the stacks
+    try call_function(Func, Args, Stk, Cs0, St0#luerl{ccalls=C+1}) of
+        {_Lvs,[Ret|_],_Env,Cs1,St1} ->
+            {Ret,St1#luerl{stk=Stk,cs=Cs1,ccalls=C}} %Reset the stacks
+    catch
+        error:{lua_error,E,#luerl{}=St1} ->
+            lua_error(E, St1#luerl{ccalls=C})
+    end.
 
 methodcall(Obj, Meth, Args, St0) ->
     %% Get the function to call from object and method.
