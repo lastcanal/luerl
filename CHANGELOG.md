@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A table whose `__index`, `__newindex` or `__call` is a table which leads
+  back to itself, the simplest being `setmetatable(t, {__index = t})`, made
+  an index of a missing key, or a call, never return. Such a chain is now
+  followed 2000 times, as in Lua, and then it is the error `'__index' chain
+  too long; possibly a loop`.
 - `string.format("%s", v)` turned any error in the `__tostring` metamethod of
   `v` into a bad argument error, raised in the state from before the call, so
   everything the metamethod had done was undone. The error is now the

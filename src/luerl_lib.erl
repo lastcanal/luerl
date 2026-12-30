@@ -73,6 +73,8 @@ format_error({badarg,Where,Args}) ->
 format_error({badarith,Op,Args}) ->
     %% Note Args is a list which must be kept as its own list!
     format_error("bad arithmetic ~ts on ~ts", [Op,Args]);
+format_error({meta_chain_too_long,Event}) ->
+    <<$',Event/binary,"' chain too long; possibly a loop">>;
 format_error({illegal_index,Where,Index}) ->
     format_error("invalid index in ~ts: ~ts", [Where,Index]);
 format_error({illegal_value,Where,Val}) ->

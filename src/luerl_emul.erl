@@ -752,11 +752,24 @@ call_function(#erl_mfa{m=M,f=F,a=A}=Funref, Args, Stk, Cs, St0) ->
     St1 = trace_call(Funref, Args, Stk, Cs, St0),
     call_erlmfa({M,F,A}, Args, Stk, Cs, St1);
 call_function(Func, Args, Stk, Cs, St) ->
+    call_meta(Func, Args, Stk, Cs, St, ?MAX_META_CHAIN).
+
+%% call_meta(Value, Args, Stack, CallStack, State, Hops) -> {Return,State}.
+%%  Call something which is not a function through its __call
+%%  metamethod. That can be another such value and so on, and as they
+%%  can lead back to the first one we only follow so many, like the
+%%  chains of __index in luerl_heap.
+
+call_meta(_, _, Stk, Cs, St, 0) ->
+    lua_error({meta_chain_too_long,<<"__call">>}, St#luerl{stk=Stk,cs=Cs});
+call_meta(Func, Args, Stk, Cs, St, L) ->
     case luerl_heap:get_metamethod(Func, <<"__call">>, St) of
         nil ->
             lua_error({undefined_function,Func}, St#luerl{stk=Stk,cs=Cs});
+        Meta when ?IS_FUNCTION(Meta) ->
+            call_function(Meta, [Func|Args], Stk, Cs, St);
         Meta ->
-            call_function(Meta, [Func|Args], Stk, Cs, St)
+            call_meta(Meta, [Func|Args], Stk, Cs, St, L-1)
     end.
 
 %% trace_call((Function, Args, Stack, CallStack, State) -> State.

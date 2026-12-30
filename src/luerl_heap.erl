@@ -203,19 +203,29 @@ get_global_key(Key, #luerl{g=G}=St) ->
 %% We don't make calls to meta methods or generate errors but
 %% return a value indicating this. Setting a value to 'nil' will clear
 %% it from the table and the array. We won't add a nil value.
+%%
+%% An __index or __newindex which is a table and not a function sends
+%% us on to that table, which can send us on again. We only follow so
+%% many of these, as Lua does, for the tables can form a loop and then
+%% there is no end to it.
 
-set_table_key(#tref{}=Tref, Key, Val, St) when is_integer(Key), Key >= 1 ->
-    set_table_key_int(Tref, Key, Key, Val, St);
-set_table_key(#tref{}=Tref, Key, Val, St) when is_float(Key) ->
+set_table_key(Tab, Key, Val, St) ->
+    set_table_key(Tab, Key, Val, St, ?MAX_META_CHAIN).
+
+set_table_key(_, _, _, St, 0) ->
+    {error,{meta_chain_too_long,<<"__newindex">>},St};
+set_table_key(#tref{}=Tref, Key, Val, St, L) when is_integer(Key), Key >= 1 ->
+    set_table_key_int(Tref, Key, Key, Val, St, L);
+set_table_key(#tref{}=Tref, Key, Val, St, L) when is_float(Key) ->
     case ?IS_FLOAT_INT(Key, I) of
-        true when I >= 1 -> set_table_key_int(Tref, Key, I, Val, St);
-        _NegFalse -> set_table_key_key(Tref, Key, Val, St)
+        true when I >= 1 -> set_table_key_int(Tref, Key, I, Val, St, L);
+        _NegFalse -> set_table_key_key(Tref, Key, Val, St, L)
     end;
-set_table_key(Tab, nil=Key, _, St) ->
+set_table_key(Tab, nil=Key, _, St, _) ->
     {error,{illegal_index,Tab,Key},St};
-set_table_key(#tref{}=Tref, Key, Val, St) ->
-    set_table_key_key(Tref, Key, Val, St);
-set_table_key(Other, Key, Val, St) ->
+set_table_key(#tref{}=Tref, Key, Val, St, L) ->
+    set_table_key_key(Tref, Key, Val, St, L);
+set_table_key(Other, Key, Val, St, L) ->
     Meta = get_metamethod(Other, <<"__newindex">>, St),
     %% io:format("stk ~p ~p ~p -> ~p\n", [Other,Key,Val,aMeta]),
     case Meta of
@@ -224,10 +234,10 @@ set_table_key(Other, Key, Val, St) ->
         Meth when ?IS_FUNCTION(Meth) ->
             {meta,Meth,[Other,Key,Val],St};
         Meth ->                                 %Recurse down the metatable
-            set_table_key(Meth, Key, Val, St)
+            set_table_key(Meth, Key, Val, St, L-1)
     end.
 
-set_table_key_key(#tref{i=N}=Tab, Key, Val, #luerl{tabs=Tst0}=St) ->
+set_table_key_key(#tref{i=N}=Tab, Key, Val, #luerl{tabs=Tst0}=St, L) ->
     Ts0 = Tst0#tstruct.data,
     #table{d=Dict0,meta=Meta}=T = ?GET_TABLE(N, Ts0),
     case ttdict:find(Key, Dict0) of
@@ -250,11 +260,11 @@ set_table_key_key(#tref{i=N}=Tab, Key, Val, #luerl{tabs=Tst0}=St) ->
                     {value,[],St#luerl{tabs=Tst1}};
                 Meth when ?IS_FUNCTION(Meth) ->
                     {meta,Meth,[Tab,Key,Val],St};
-                Meth -> set_table_key(Meth, Key, Val, St)
+                Meth -> set_table_key(Meth, Key, Val, St, L-1)
             end
     end.
 
-set_table_key_int(#tref{i=N}=Tab, Key, I, Val, #luerl{tabs=Tst0}=St) ->
+set_table_key_int(#tref{i=N}=Tab, Key, I, Val, #luerl{tabs=Tst0}=St, L) ->
     Ts0 = Tst0#tstruct.data,
     #table{a=Arr0,meta=Meta}=T = ?GET_TABLE(N, Ts0),
     case array:get(I, Arr0) of
@@ -270,7 +280,7 @@ set_table_key_int(#tref{i=N}=Tab, Key, I, Val, #luerl{tabs=Tst0}=St) ->
                     {value,[],St#luerl{tabs=Tst1}};
                 Meth when ?IS_FUNCTION(Meth) ->
                     {meta,Meth,[Tab,Key,Val],St};
-                Meth -> set_table_key(Meth, Key, Val, St)
+                Meth -> set_table_key(Meth, Key, Val, St, L-1)
             end;
         _ ->                                    %Key exists
             %% Can do this as 'nil' is default value of array.
@@ -286,16 +296,21 @@ set_table_key_int(#tref{i=N}=Tab, Key, I, Val, #luerl{tabs=Tst0}=St) ->
 %% We don't make calls to meta methods or generate errors but
 %% return value indicating this.
 
-get_table_key(#tref{}=Tref, Key, St) when is_integer(Key), Key >= 1 ->
-    get_table_key_int(Tref, Key, Key, St);
-get_table_key(#tref{}=Tref, Key, St) when is_float(Key) ->
+get_table_key(Tab, Key, St) ->
+    get_table_key(Tab, Key, St, ?MAX_META_CHAIN).
+
+get_table_key(_, _, St, 0) ->
+    {error,{meta_chain_too_long,<<"__index">>},St};
+get_table_key(#tref{}=Tref, Key, St, L) when is_integer(Key), Key >= 1 ->
+    get_table_key_int(Tref, Key, Key, St, L);
+get_table_key(#tref{}=Tref, Key, St, L) when is_float(Key) ->
     case ?IS_FLOAT_INT(Key, I) of
-        true when I >= 1 -> get_table_key_int(Tref, Key, I, St);
-        _NegFalse -> get_table_key_key(Tref, Key, St)
+        true when I >= 1 -> get_table_key_int(Tref, Key, I, St, L);
+        _NegFalse -> get_table_key_key(Tref, Key, St, L)
     end;
-get_table_key(#tref{}=Tref, Key, St) ->
-    get_table_key_key(Tref, Key, St);
-get_table_key(Other, Key, St) ->                %Just find the metamethod
+get_table_key(#tref{}=Tref, Key, St, L) ->
+    get_table_key_key(Tref, Key, St, L);
+get_table_key(Other, Key, St, L) ->             %Just find the metamethod
     Meta = get_metamethod(Other, <<"__index">>, St),
     %% io:format("gtk ~p ~p -> ~p\n", [Other,Key,Meta]),
     case Meta of
@@ -304,34 +319,34 @@ get_table_key(Other, Key, St) ->                %Just find the metamethod
         Meth when ?IS_FUNCTION(Meth) ->
             {meta,Meth,[Other,Key],St};
         Meth ->                                 %Recurse down the metatable
-            get_table_key(Meth, Key, St)
+            get_table_key(Meth, Key, St, L-1)
     end.
 
-get_table_key_key(#tref{i=N}=Tab, Key, #luerl{tabs=#tstruct{data=Ts}}=St) ->
+get_table_key_key(#tref{i=N}=Tab, Key, #luerl{tabs=#tstruct{data=Ts}}=St, L) ->
     #table{d=Dict,meta=Meta} = ?GET_TABLE(N, Ts),
     case ttdict:find(Key, Dict) of
         {ok,Val} -> {value,Val,St};
         error ->
             %% Key not present so try metamethod
-            get_table_key_metamethod(Tab, Meta, Key, Ts, St)
+            get_table_key_metamethod(Tab, Meta, Key, Ts, St, L)
     end.
 
-get_table_key_int(#tref{i=N}=T, Key, I, #luerl{tabs=#tstruct{data=Ts}}=St) ->
+get_table_key_int(#tref{i=N}=T, Key, I, #luerl{tabs=#tstruct{data=Ts}}=St, L) ->
     #table{a=A,meta=Meta} = ?GET_TABLE(N, Ts),  %Get the table.
     case array:get(I, A) of
         nil ->
             %% Key not present so try metamethod
-            get_table_key_metamethod(T, Meta, Key, Ts, St);
+            get_table_key_metamethod(T, Meta, Key, Ts, St, L);
         Val -> {value,Val,St}
     end.
 
-get_table_key_metamethod(Tab, Meta, Key, Ts, St) ->
+get_table_key_metamethod(Tab, Meta, Key, Ts, St, L) ->
     case get_metamethod_tab(Meta, <<"__index">>, Ts) of
         nil -> {value,nil,St};
         Meth when ?IS_FUNCTION(Meth) ->
             {meta,Meth,[Tab,Key],St};
         Meth ->                         %Recurse down the metatable
-            get_table_key(Meth, Key, St)
+            get_table_key(Meth, Key, St, L-1)
     end.
 
 %% raw_get_table_key(Table, Key, State) -> Value.
