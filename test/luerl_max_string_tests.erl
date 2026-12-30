@@ -72,3 +72,26 @@ rep_of_nothing_test() ->
     {Us,R} = timer:tc(fun () -> luerl:do(Src, luerl:init()) end),
     ?assertMatch({ok,[<<>>,<<>>,<<>>,<<>>],_}, R),
     ?assert(Us < 1000000).
+
+%% string.pack keeps to the limit too: the padding of a fixed-size
+%% string is checked before it is made, the whole of it before it is
+%% joined.
+pack_test_() ->
+    [?_assertMatch({ok,[1000],_}, run("string.pack('c1000', 'x')")),
+     ?_assertMatch({lua_error,string_too_large,_},
+		   run("string.pack('c1001', 'x')")),
+     ?_assertMatch({ok,[1000],_}, run("string.pack(string.rep('x', 1000))")),
+     ?_assertMatch({lua_error,string_too_large,_},
+		   run("string.pack(string.rep('x', 1001))")),
+     ?_assertMatch({ok,[false,<<"string_too_large!">>],_},
+		   luerl:do(<<"return pcall(string.pack, 'c1001', 'x')">>,
+			    limited(1000))),
+     {"nine gigabytes of padding",
+      fun () ->
+	      {Us,R} = timer:tc(fun () -> run("string.pack('c9999999999', '')") end),
+	      ?assertMatch({lua_error,string_too_large,_}, R),
+	      ?assert(Us < 1000000)
+      end},
+     ?_assertMatch({ok,[100000],_},
+		   luerl:do(<<"return #string.pack('c100000', 'x')">>,
+			    luerl:init()))].

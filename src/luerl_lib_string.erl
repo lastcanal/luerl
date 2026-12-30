@@ -978,7 +978,8 @@ is_z_char(C) -> C =:= 0.			%The zero character, deprecated
 -define(NATIVE_ENDIAN, little).
 
 %% Pack state record
--record(pst, {endian = ?NATIVE_ENDIAN, max_align = 1}).
+-record(pst, {endian = ?NATIVE_ENDIAN, max_align = 1,
+	      max_string = infinity}).		%Only pack looks at it
 
 %% Pack, unpack and packsize walk their format, so each costs a unit of
 %% fuel for each byte of it, taken first.
@@ -991,7 +992,9 @@ pack(_, As, St0) ->
             St1 = luerl_lib:use_fuel(byte_size(Fmt), St0),
             try
                 Vals = tl(As),
-                {Bin, _Vals2} = pack_loop(binary_to_list(Fmt), Vals, #pst{}, 0, []),
+                Pst = #pst{max_string = St1#luerl.max_string},
+                {Bin, _Vals2} = pack_loop(binary_to_list(Fmt), Vals, Pst, 0, []),
+                luerl_lib:check_string_size(iolist_size(Bin), St1),
                 {[iolist_to_binary(Bin)], St1}
             catch
                 throw:{error, E} -> lua_error(E, St1)
@@ -1055,6 +1058,8 @@ pack_one([$c|Fmt], [V|Vals], Pst, Pos) ->
     Bin = iolist_to_binary(S),
     Len = byte_size(Bin),
     if Len > N -> throw({error, {pack_string_longer, N}});
+       N > Pst#pst.max_string ->                %Before it is padded out
+            throw({error, string_too_large});
        true ->
             Pad = N - Len,
             {[Bin, <<0:(Pad*8)>>], Fmt2, Vals, Pst, Pos + N}
