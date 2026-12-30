@@ -95,16 +95,36 @@ format_error(illegal_return_value) ->
     <<"illegal format of return value">>;
 format_error({illegal_return_value,Func}) ->
     format_error(<<"illegal format of return value to ~ts">>, [Func]);
+format_error(tostring_must_return_string) ->
+    <<"'__tostring' must return a string">>;
 %% Pattern errors.
 format_error(invalid_pattern) ->                %Keep text!
     <<"malformed pattern">>;
 format_error(invalid_capture) ->                %Keep text!
-    <<"malformed pattern">>;
+    <<"invalid pattern capture">>;
+format_error(unfinished_capture) ->
+    <<"malformed pattern (unfinished capture)">>;
 format_error({invalid_char_class,C}) ->         %Keep text!
     Msg = io_lib:format("malformed pattern (class ~c)", [C]),
     unicode:characters_to_binary(Msg);
 format_error(invalid_char_set) ->               %Keep text!
     <<"malformed pattern (missing ']')">>;
+format_error(missing_frontier_set) ->
+    <<"missing '[' after '%%f' in pattern">>;
+format_error(pattern_too_complex) ->
+    <<"pattern too complex">>;
+%% Replacement errors.
+format_error({invalid_repl_value,Type}) ->
+    Msg = io_lib:format("invalid replacement value (a ~s)", [Type]),
+    unicode:characters_to_binary(Msg);
+format_error({invalid_percent_in_repl,_C}) ->
+    <<"invalid use of '%' in replacement string">>;
+format_error({no_literal,_Where}) ->
+    <<"no literal">>;
+format_error({contains_zeros,_Where}) ->
+    <<"value contains zeros">>;
+format_error({invalid_capture_index,N}) ->
+    iolist_to_binary(["invalid capture index %", integer_to_list(N)]);
 %% Illegal or undefined ops.
 format_error({illegal_op,Op}) ->
     format_error("illegal op: ~ts", [Op]);
@@ -230,13 +250,13 @@ args_to_lists(As, Acc) ->
 %% arg_to_number(Arg, Base) -> Number | error.
 %% args_to_numbers(Args) -> Numbers | 'error'.
 %% args_to_numbers(Arg, Arg) -> Numbers | 'error'.
-%%  Strings always result in floats.
+%%  Strings result in integers or floats depending on the string content.
 %%  Arg_to_number/2 only generates "integers". Lua does it like that.
 
 arg_to_number(N) when is_number(N) -> N;
 arg_to_number(B) when is_binary(B) ->
     case bin_to_number(B) of
-	{ok,N} -> float(N);
+	{ok,N} -> N;
 	error -> error
     end;
 arg_to_number(_) -> error.
@@ -399,7 +419,7 @@ tostring_meta(Arg, Meta, St0) ->
     if is_binary(Ret) -> {Ret,St1};
        is_number(Ret) -> {iolist_to_binary(io_lib:write(Ret)),St1};
        true ->
-            lua_error({illegal_return_value,tostring}, St1)
+            lua_error(tostring_must_return_string, St1)
     end.
 
 %% tostring_tag(Data, NameTag) -> Binary.

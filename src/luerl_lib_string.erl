@@ -159,7 +159,7 @@ do_find(S, L, Pat0, I, false) ->		%Pattern search string
 	{ok,{Pat1,_},_} ->
 	    L1 = L - I + 1,			%Length of substring
 	    S1 = binary_part(S, I-1, L1),	%Start searching from I
-	    case match_loop(S1, L1, Pat1, 1) of
+	    case match_loop(S1, L1, Pat1, 1, {S, I-1}) of
 		[{_,P,Len}|Cas] ->		%Matches
 		    P1 = P + I - 1,		%Position in original string
 		    [P1,P1+Len-1|match_caps(Cas, S, I)];
@@ -198,7 +198,7 @@ do_gmatch(S, P, St0) ->
     case pat(binary_to_list(P)) of
 	{ok,{Pat,_},_} ->
 	    L = byte_size(S),
-	    Matches = gsub_match_loop(S, L, Pat, 1, 1, all),
+	    Matches = gsub_match_loop(S, L, Pat, 1, 1, all, {S, 0}),
 	    %% Store the match state in private data.
 	    Ref = make_ref(),
 	    St1 = luerl:put_private(Ref, {Matches, S}, St0),
@@ -250,36 +250,47 @@ do_gsub(As, St) ->
 
 test_gsub(S, P, N) ->
     {ok,{Pat,_},_} = pat(binary_to_list(P)),
-    gsub_match_loop(S, byte_size(S), Pat, 1, 1, N).
+    gsub_match_loop(S, byte_size(S), Pat, 1, 1, N, {S, 0}).
 
 do_gsub(S, L, Pat0, R, N, St0) ->
     case pat(binary_to_list(Pat0)) of
 	{ok,{Pat1,_},_} ->
-	    Fs = gsub_match_loop(S, L, Pat1, 1, 1, N),
+	    Fs = gsub_match_loop(S, L, Pat1, 1, 1, N, {S, 0}),
 	    {Ps,St1} = gsub_repl_loop(Fs, S, 1, L, R, St0),
 	    {[iolist_to_binary(Ps),length(Fs)],St1};
 	{error,E} -> throw({error,E})
     end.
 
-%% gsub_match_loop(S, L, Pat, I, C, N) -> [Cas].
+%% gsub_match_loop(S, L, Pat, I, C, N, Orig) -> [Cas].
 %%  Return the list of Cas's for each match.
+%%  Implements Lua 5.3.3 empty match semantics: after a match ending
+%%  at position E, a subsequent match at the same position E is
+%%  rejected (the character is skipped without matching).
 
-gsub_match_loop(_, _, _, _, C, N) when C > N -> [];
-gsub_match_loop(<<>>, _, Pat, I, _, _) ->	%It can still match at end!
-    case match_pat(<<>>, Pat, I) of
+gsub_match_loop(S, L, Pat, I, C, N, Orig) ->
+    gsub_match_loop(S, L, Pat, I, C, N, Orig, none).
+
+gsub_match_loop(_, _, _, _, C, N, _Orig, _LastMatch) when C > N -> [];
+gsub_match_loop(<<>>, _, Pat, I, _, _, Orig, LastMatch) ->
+    case match_pat(<<>>, Pat, I, Orig) of
+	{match,_Cas,_,I} when I =:= LastMatch -> [];  %Reject: same as last
 	{match,Cas,_,_} -> [Cas];
 	nomatch -> []
     end;
-gsub_match_loop(S0, L, Pat, I0, C, N) ->
-    case match_pat(S0, Pat, I0) of
+gsub_match_loop(S0, L, Pat, I0, C, N, Orig, LastMatch) ->
+    case match_pat(S0, Pat, I0, Orig) of
+	{match,_Cas,_,I0} when I0 =:= LastMatch ->
+	    %% Match at same position as last match end: reject, skip char.
+	    S1 = binary_part(S0, 1, L-I0),
+	    gsub_match_loop(S1, L, Pat, I0+1, C, N, Orig, LastMatch);
 	{match,Cas,_,I0} ->			%Zero length match
 	    S1 = binary_part(S0, 1, L-I0),
-	    [Cas|gsub_match_loop(S1, L, Pat, I0+1, C+1, N)];
+	    [Cas|gsub_match_loop(S1, L, Pat, I0+1, C+1, N, Orig, I0)];
 	{match,Cas,S1,I1} ->
-	    [Cas|gsub_match_loop(S1, L, Pat, I1, C+1, N)];
+	    [Cas|gsub_match_loop(S1, L, Pat, I1, C+1, N, Orig, I1)];
 	nomatch ->
 	    S1 = binary_part(S0, 1, L-I0),
-	    gsub_match_loop(S1, L, Pat, I0+1, C, N)
+	    gsub_match_loop(S1, L, Pat, I0+1, C, N, Orig, LastMatch)
     end.
 
 %% gsub_repl_loop([Cas], String, Index, Length, Reply, State) ->
@@ -302,14 +313,14 @@ gsub_repl(Cas, S, #tref{}=T, St0) ->
 	[Ca,Ca1|_] -> Key = match_cap(Ca1, S)
     end,
     {R,St1} = luerl_emul:get_table_key(T, Key, St0),
-    {[gsub_repl_val(S, R, Ca)],St1};
+    {[gsub_repl_val(S, R, Ca, St1)],St1};
 gsub_repl(Cas0, S, Repl, St0) when ?IS_FUNCTION(Repl) ->
     case Cas0 of				%Export both Ca and Args
 	[Ca] -> Args = [match_cap(Ca, S)];
 	[Ca|Cas] -> Args = match_caps(Cas, S)
     end,
     {Rs,St1} = luerl_emul:functioncall(Repl, Args, St0),
-    {[gsub_repl_val(S, luerl_lib:first_value(Rs), Ca)],St1};
+    {[gsub_repl_val(S, luerl_lib:first_value(Rs), Ca, St1)],St1};
 gsub_repl(Cas, S, Repl, St) ->			%Replace string
     case luerl_lib:arg_to_list(Repl) of
 	error -> {[],St};
@@ -326,17 +337,35 @@ gsub_repl_str(Cas, S, [$%,C|R]) when C >= $1, C =< $9 ->
 	{value,Ca} ->
 	    Cstr = luerl_lib:arg_to_string(match_cap(Ca, S)), %Force to string!
 	    [Cstr|gsub_repl_str(Cas, S, R)];
-	false -> throw({error,{illegal_index,capture,C-$0}})
+	false ->
+	    %% Lua 5.3: when pattern has no explicit captures,
+	    %% %1 refers to the whole match (implicit capture).
+	    %% Only %1 gets this treatment; %2+ is always invalid.
+	    case {C - $0, Cas} of
+		{1, [{0,_,_}=Ca]} ->
+		    Cstr = luerl_lib:arg_to_string(match_cap(Ca, S)),
+		    [Cstr|gsub_repl_str(Cas, S, R)];
+		_ -> throw({error,{invalid_capture_index,C-$0}})
+	    end
     end;
+gsub_repl_str(_Cas, _S, [$%,C|_R]) ->
+    %% Lua 5.3: only %%, %0-%9 are valid in replacement strings.
+    throw({error,{invalid_percent_in_repl,C}});
 gsub_repl_str(Cas, S, [C|R]) ->
     [C|gsub_repl_str(Cas, S, R)];
 gsub_repl_str(_, _, []) -> [].
 
-%% Return string or original match.
+%% Return string or original match. The value came from Lua code, a
+%% function or an __index metamethod, so an error for it is signalled
+%% in the state that code left.
 
-gsub_repl_val(S, Val, Ca) ->
+gsub_repl_val(S, nil, Ca, _St) -> match_cap(Ca, S);
+gsub_repl_val(S, false, Ca, _St) -> match_cap(Ca, S);
+gsub_repl_val(_S, Val, _Ca, St) ->
     case luerl_lib:arg_to_string(Val) of
-	error -> match_cap(Ca, S);		%Use original match
+	error ->
+	    %% Lua 5.3: non-string/number/boolean replacement is an error.
+	    throw({error,{invalid_repl_value,luerl_lib_basic:type(Val)},St});
 	Str -> Str
     end.
 
@@ -384,7 +413,7 @@ do_match(S, L, Pat0, I) ->
 	{ok,{Pat1,_},_} ->
 	    L1 = L - I + 1,			%Length of substring
 	    S1 = binary_part(S, I-1, L1),	%Start searching from I
-	    case match_loop(S1, L1, Pat1, 1) of
+	    case match_loop(S1, L1, Pat1, 1, {S, I-1}) of
 		[{_,P,Len}] ->			%Only top level match
 		    P1 = P + I - 1,		%Position in original string
 		    [binary_part(S, P1-1, Len)];
@@ -398,17 +427,17 @@ do_match(S, L, Pat0, I) ->
 %% match_loop(String, Length, Pattern, Index) -> Cas | [].
 %% Step down the string trying to find a match.
 
-match_loop(S, L, Pat, I) when I > L ->		%It can still match at end!
-    case match_pat(S, Pat, I) of
+match_loop(S, L, Pat, I, Orig) when I > L ->	%It can still match at end!
+    case match_pat(S, Pat, I, Orig) of
 	{match,Cas,_,_} -> Cas;
 	nomatch -> []				%Now we haven't found it
     end;
-match_loop(S0, L, Pat, I) ->
-    case match_pat(S0, Pat, I) of
+match_loop(S0, L, Pat, I, Orig) ->
+    case match_pat(S0, Pat, I, Orig) of
 	{match,Cas,_,_} -> Cas;
 	nomatch ->
 	    S1 = binary_part(S0, 1, L-I),
-	    match_loop(S1, L, Pat, I+1)
+	    match_loop(S1, L, Pat, I+1, Orig)
     end.
 
 %% match_cap(Capture, String [, Init]) -> Capture.
@@ -433,8 +462,15 @@ rep(_, [A1,A2], St) -> rep(nil, [A1,A2,<<>>], St);
 rep(_, [_,_,_|_]=As, St) ->
     case luerl_lib:conv_list(As, [lua_string,lua_integer,lua_string]) of
         [S,I,Sep] ->
+            %% Check total size before allocating. Lua limits string size
+            %% to ~2^31 bytes; we use the same limit to avoid hanging on
+            %% enormous repetitions like string.rep("a", maxinteger).
+            MaxSize = 16#7FFFFFFE,              %2^31 - 2
+            TotalSize = I * (byte_size(S) + byte_size(Sep)),
             Part = [Sep,S],
-            if I > 100 ->
+            if TotalSize > MaxSize ->
+                    badarg_error(rep, As, St);
+               I > 100 ->
                     %% For many repetitions.
                     I1 = (I-1) div 100,
                     I2 = (I-1) rem 100,
@@ -539,7 +575,8 @@ single([$.|Cs], Sd, Sn, P) -> singlep(Cs, Sd, Sn, ['.'|P]);
 single([$%|Cs], Sd, Sn, P) -> char_class(Cs, Sd, Sn, P);
 single([$$], Sd, Sn, P) -> {lists:reverse(P, ['\$']),Sd,Sn};
 single([C|Cs], Sd, Sn, P) -> singlep(Cs, Sd, Sn, [C|P]);
-single([], Sd, Sn, P) -> {lists:reverse(P),Sd,Sn}.
+single([], 0, Sn, P) -> {lists:reverse(P),0,Sn};
+single([], _Sd, _Sn, _P) -> throw({error,unfinished_capture}).
 
 singlep([$*|Cs], Sd, Sn, [Char|P]) -> single(Cs, Sd, Sn, [{kclosure,Char}|P]);
 singlep([$+|Cs], Sd, Sn, [Char|P]) -> single(Cs, Sd, Sn, [{pclosure,Char}|P]);
@@ -568,10 +605,21 @@ char_set([C|Cs], Set) ->
     char_set(Cs, [C|Set]);
 char_set([], Set) -> {Set,[]}.			%We are at the end
 
-%% char_class([$f,$[|Cs], Sd, Sn, P) ->
-%%     char_set(Cs, Sd, Sn, [frontier|P]);
-char_class([$f|_], _, _, _) -> throw({error,invalid_pattern});
+char_class([$f,$[|Cs0], Sd, Sn, P) ->		%Frontier pattern
+    {SetType, Cs1} = case Cs0 of
+        [$^|Rest] -> {comp_set, Rest};
+        Rest -> {char_set, Rest}
+    end,
+    case char_set(Cs1) of
+        {Set, [$]|Cs2]} -> single(Cs2, Sd, Sn, [{frontier,SetType,Set}|P]);
+        _ -> throw({error,invalid_char_set})
+    end;
+char_class([$f|_], _, _, _) -> throw({error,missing_frontier_set});
 char_class([$b,L,R|Cs], Sd, Sn, P) -> singlep(Cs, Sd, Sn, [{balance,L,R}|P]);
+char_class([$0|_Cs], _Sd, _Sn, _P) ->          %Capture ref %0 invalid in patterns
+    throw({error,{invalid_capture_index,0}});
+char_class([C|Cs], Sd, Sn, P) when C >= $1, C =< $9 ->  %Backreference
+    singlep(Cs, Sd, Sn, [{capture_ref,C - $0}|P]);
 char_class([C|Cs], Sd, Sn, P) -> singlep(Cs, Sd, Sn, [char_class(C)|P]);
 char_class([], _, _, _) -> throw({error,invalid_pattern}).
 
@@ -606,81 +654,137 @@ char_class(C) ->				%Only non-alphanum allowed
 test_match_pat(S, P, I) ->
     {ok,{Pat,_},_} = pat(P),
     io:fwrite("tdm: ~p\n", [{Pat}]),
-    match_pat(S, Pat, I).
+    match_pat(S, Pat, I, {S, 0}).
 
 %% match_pat(String, Pattern, Index) -> {match,[Capture],Rest,Index} | nomatch.
 %%  Try and match the pattern with the string *at the current
 %%  position*. No searching.
 
-match_pat(S0, P0, I0) ->
-    case match_pat(P0, S0, I0, [{0,I0}], []) of
+%% Maximum pattern match recursion depth before aborting.
+%%
+%% C Lua uses MAXCCALLS=200 (C stack frames). Our Erlang implementation
+%% has the same recursive structure: each pattern element (closure,
+%% optional, char match) generates one recursive match_pat call. Depth
+%% is bounded by pattern_length × string_length for backtracking, or
+%% just pattern_length for greedy forward matching.
+%%
+%% Typical agent patterns: 5-50 elements × strings up to 10KB = depth
+%% well under 10,000. The conformance test requires f(80) to pass and
+%% f(200000) to fail, where f(N) = match(rep("a",N), rep(".?",N)).
+%% rep(".?",N) creates N optionals; greedy matching gives depth ≈ N.
+%%
+%% 200,000 is generous enough for any real-world pattern (even complex
+%% patterns on large strings won't exceed 100K depth) while catching
+%% the pathological rep(".?", 200000) case. C Lua's limit of 200 is
+%% for C stack frames (~100 bytes each); Erlang heap frames are cheap,
+%% so we can afford a much higher limit without memory risk.
+-define(MAX_MATCH_DEPTH, 100000).
+
+match_pat(S0, P0, I0, Orig) ->
+    case match_pat(P0, S0, I0, [{0,I0}], [], Orig, 0) of
 	{match,S1,I1,_,Cas} ->{match,Cas,S1,I1};
 	{nomatch,_,_,_,_,_} -> nomatch
     end.
 
-match_pat(['\$']=Ps, Cs, I, Ca, Cas) ->		%Match only end of string
+%% Depth limit guard: abort when match complexity is too high.
+match_pat(_Ps, _Cs, _I, _Ca, _Cas, _Orig, Depth)
+  when Depth > ?MAX_MATCH_DEPTH ->
+    throw({error,pattern_too_complex});
+match_pat(['\$']=Ps, Cs, I, Ca, Cas, Orig, Steps) -> %Match only end of string
     case Cs of
-	<<>> -> match_pat([], <<>>, I, Ca, Cas);
+	<<>> -> match_pat([], <<>>, I, Ca, Cas, Orig, Steps+1);
 	_ -> {nomatch,Ps,Cs,I,Ca,Cas}
     end;
-match_pat(['^'|Ps]=Ps0, Cs, I, Ca, Cas) ->	%Match beginning of string
-    if I =:= 1 -> match_pat(Ps, Cs, 1, Ca, Cas);
+match_pat(['^'|Ps]=Ps0, Cs, I, Ca, Cas, Orig, Steps) -> %Match beginning of string
+    if I =:= 1 -> match_pat(Ps, Cs, 1, Ca, Cas, Orig, Steps+1);
        true -> {nomatch,Ps0,Cs,I,Cs,Cas}
     end;
-match_pat([{'(',Sn},')'|P], Cs, I, Ca, Cas) ->
-    match_pat(P, Cs, I, Ca, save_cap(Sn, I, -1, Cas));
-match_pat([{'(',Sn}|P], Cs, I, Ca, Cas) ->
-    match_pat(P, Cs, I, [{Sn,I}|Ca], Cas);
-match_pat([')'|P], Cs, I, [{Sn,S}|Ca], Cas) ->
-    match_pat(P, Cs, I, Ca, save_cap(Sn, S, I-S, Cas));
-match_pat([{kclosure,P}=K|Ps], Cs, I, Ca, Cas) ->
+match_pat([{'(',Sn},')'|P], Cs, I, Ca, Cas, Orig, Steps) ->
+    match_pat(P, Cs, I, Ca, save_cap(Sn, I, -1, Cas), Orig, Steps+1);
+match_pat([{'(',Sn}|P], Cs, I, Ca, Cas, Orig, Steps) ->
+    match_pat(P, Cs, I, [{Sn,I}|Ca], Cas, Orig, Steps+1);
+match_pat([')'|P], Cs, I, [{Sn,S}|Ca], Cas, Orig, Steps) ->
+    match_pat(P, Cs, I, Ca, save_cap(Sn, S, I-S, Cas), Orig, Steps+1);
+match_pat([{kclosure,P}=K|Ps], Cs, I, Ca, Cas, Orig, Steps) ->
     %%io:fwrite("dm: ~p\n", [{[P,K|Ps],Cs,I,Ca,Cas}]),
-    case match_pat([P,K|Ps], Cs, I, Ca, Cas) of	%First try with it
+    case match_pat([P,K|Ps], Cs, I, Ca, Cas, Orig, Steps+1) of %First try with it
 	{match,_,_,_,_}=M -> M;
 	{nomatch,_,_,_,_,_} ->			%Else try without it
-	    match_pat(Ps, Cs, I, Ca, Cas)
+	    match_pat(Ps, Cs, I, Ca, Cas, Orig, Steps+1)
     end;
-match_pat([{pclosure,P}|Ps], Cs, I, Ca, Cas) ->	%The easy way
-    match_pat([P,{kclosure,P}|Ps], Cs, I, Ca, Cas);
-match_pat([{mclosure,P}=K|Ps], Cs, I, Ca, Cas) ->
-    case match_pat(Ps, Cs, I, Ca, Cas) of	%First try without it
+match_pat([{pclosure,P}|Ps], Cs, I, Ca, Cas, Orig, Steps) -> %The easy way
+    match_pat([P,{kclosure,P}|Ps], Cs, I, Ca, Cas, Orig, Steps+1);
+match_pat([{mclosure,P}=K|Ps], Cs, I, Ca, Cas, Orig, Steps) ->
+    case match_pat(Ps, Cs, I, Ca, Cas, Orig, Steps+1) of %First try without it
 	{match,_,_,_,_}=M -> M;
 	{nomatch,_,_,_,_,_} ->			%Else try with it
-	    match_pat([P,K|Ps], Cs, I, Ca, Cas)
+	    match_pat([P,K|Ps], Cs, I, Ca, Cas, Orig, Steps+1)
     end;
-match_pat([{optional,P}|Ps], Cs, I, Ca, Cas) ->
-    case match_pat([P|Ps], Cs, I, Ca, Cas) of	%First try with it
+match_pat([{optional,P}|Ps], Cs, I, Ca, Cas, Orig, Steps) ->
+    case match_pat([P|Ps], Cs, I, Ca, Cas, Orig, Steps+1) of %First try with it
 	{match,_,_,_,_}=M -> M;
 	{nomatch,_,_,_,_,_} ->			%Else try without it
-	    match_pat(Ps, Cs, I, Ca, Cas)
+	    match_pat(Ps, Cs, I, Ca, Cas, Orig, Steps+1)
     end;
-match_pat([{char_set,Set}|Ps]=Ps0, <<C,Cs/binary>>=Cs0, I, Ca, Cas) ->
+match_pat([{capture_ref,N}|Ps]=Ps0, Cs, I, Ca, Cas, Orig, Steps) ->
+    case lists:keyfind(N, 1, Cas) of
+	{N, P, Len} when Len >= 0 ->
+	    {OrigBin, BaseOff} = Orig,
+	    CapText = binary_part(OrigBin, P - 1 + BaseOff, Len),
+	    case Cs of
+		<<Prefix:Len/binary, Rest/binary>> when Prefix =:= CapText ->
+		    match_pat(Ps, Rest, I+Len, Ca, Cas, Orig, Steps+1);
+		_ ->
+		    {nomatch,Ps0,Cs,I,Ca,Cas}
+	    end;
+	_ ->
+	    %% Capture N not found or incomplete.
+	    %% Lua 5.3: error if capture is open/unfinished.
+	    throw({error,{invalid_capture_index,N}})
+    end;
+match_pat([{frontier,SetType,Set}|Ps]=Ps0, Cs, I, Ca, Cas, Orig, Steps) ->
+    {OrigBin, BaseOff} = Orig,
+    AbsI = I + BaseOff,
+    PrevChar = if AbsI =:= 1 -> 0;		%NUL before start of string
+		  true -> binary:at(OrigBin, AbsI - 2)
+	       end,
+    CurrChar = case Cs of
+	<<C, _/binary>> -> C;
+	<<>> -> 0				%NUL after end of string
+    end,
+    PrevMatch = frontier_set_test(SetType, Set, PrevChar),
+    CurrMatch = frontier_set_test(SetType, Set, CurrChar),
+    case (not PrevMatch) andalso CurrMatch of
+	true -> match_pat(Ps, Cs, I, Ca, Cas, Orig, Steps+1); %Zero-width assertion
+	false -> {nomatch,Ps0,Cs,I,Ca,Cas}
+    end;
+match_pat([{char_set,Set}|Ps]=Ps0, <<C,Cs/binary>>=Cs0, I, Ca, Cas, Orig, Steps) ->
     case match_char_set(Set, C) of
-	true -> match_pat(Ps, Cs, I+1, Ca, Cas);
+	true -> match_pat(Ps, Cs, I+1, Ca, Cas, Orig, Steps+1);
 	false -> {nomatch,Ps0,Cs0,I,Ca,Cas}
     end;
-match_pat([{comp_set,Set}|Ps]=Ps0, <<C,Cs/binary>>=Cs0, I, Ca, Cas) ->
+match_pat([{comp_set,Set}|Ps]=Ps0, <<C,Cs/binary>>=Cs0, I, Ca, Cas, Orig, Steps) ->
     case match_char_set(Set, C) of
 	true -> {nomatch,Ps0,Cs0,I,Ca,Cas};
-	false -> match_pat(Ps, Cs, I+1, Ca, Cas)
+	false -> match_pat(Ps, Cs, I+1, Ca, Cas, Orig, Steps+1)
     end;
-match_pat([{balance,L,R}|Ps]=Ps0, <<L,Cs1/binary>>=Cs0, I0, Ca, Cas) ->
+match_pat([{balance,L,R}|Ps]=Ps0, <<L,Cs1/binary>>=Cs0, I0, Ca, Cas, Orig, Steps) ->
     case balance(Cs1, I0+1, L, R, 1) of
-	{ok,Cs2,I1} -> match_pat(Ps, Cs2, I1, Ca, Cas);
+	{ok,Cs2,I1} -> match_pat(Ps, Cs2, I1, Ca, Cas, Orig, Steps+1);
 	error -> {nomatch,Ps0,Cs0,I0,Ca,Cas}
     end;
-match_pat(['.'|Ps], <<_,Cs/binary>>, I, Ca, Cas) ->	%Matches anything
-    match_pat(Ps, Cs, I+1, Ca, Cas);
-match_pat([A|Ps]=Ps0, <<C,Cs/binary>>=Cs0, I, Ca, Cas) when is_atom(A) ->
+match_pat(['.'|Ps], <<_,Cs/binary>>, I, Ca, Cas, Orig, Steps) -> %Matches anything
+    match_pat(Ps, Cs, I+1, Ca, Cas, Orig, Steps+1);
+match_pat([A|Ps]=Ps0, <<C,Cs/binary>>=Cs0, I, Ca, Cas, Orig, Steps) when is_atom(A) ->
     case match_class(A, C) of
-	true -> match_pat(Ps, Cs, I+1, Ca, Cas);
+	true -> match_pat(Ps, Cs, I+1, Ca, Cas, Orig, Steps+1);
 	false -> {nomatch,Ps0,Cs0,I,Ca,Cas}
     end;
-match_pat([C|Ps], <<C,Cs/binary>>, I, Ca, Cas) ->
-    match_pat(Ps, Cs, I+1, Ca, Cas);
-match_pat([], Cs, I, [{Sn,S}|Ca], Cas) ->
+match_pat([C|Ps], <<C,Cs/binary>>, I, Ca, Cas, Orig, Steps) ->
+    match_pat(Ps, Cs, I+1, Ca, Cas, Orig, Steps+1);
+match_pat([], Cs, I, [{Sn,S}|Ca], Cas, _Orig, _Steps) ->
     {match,Cs,I,Ca,[{Sn,S,I-S}|Cas]};
-match_pat(Ps, Cs, I, Ca, Cas) ->
+match_pat(Ps, Cs, I, Ca, Cas, _Orig, _Steps) ->
     {nomatch,Ps,Cs,I,Ca,Cas}.
 
 %% save_cap(N, Position, Length, Captures) -> Captures.
@@ -721,6 +825,9 @@ match_class('x', C) -> is_x_char(C);
 match_class('X', C) -> not is_x_char(C);
 match_class('z', C) -> is_z_char(C);		%Deprecated
 match_class('Z', C) -> not is_z_char(C).
+
+frontier_set_test(char_set, Set, C) -> match_char_set(Set, C);
+frontier_set_test(comp_set, Set, C) -> not match_char_set(Set, C).
 
 match_char_set([{C1,C2}|_], C) when C >= C1, C=< C2 -> true;
 match_char_set([A|Set], C) when is_atom(A) ->
