@@ -344,17 +344,30 @@ raw_length(Tref, St) ->
     length_loop(Arr).
 
 length_loop(Arr) ->
-    case {array:get(1, Arr),array:get(2, Arr)} of
-	{nil,nil} -> 0;
-	{nil,_} -> length_loop(3, Arr);
-	{_,nil} -> 1;
-	{_,_} -> length_loop(3, Arr)
+    %% The length is a border: an N with t[N] not nil and t[N+1] nil,
+    %% or 0 when t[1] is nil. Any border will do, the reference manual
+    %% says, so like Lua we don't walk up from 1 but take the end of
+    %% the array if there is a value there and else search for a
+    %% border by halving. The length is asked for at every append and
+    %% walking made a loop of appends quadratic.
+    case array:size(Arr) - 1 of                 %The last index
+        Last when Last < 1 -> 0;
+        Last ->
+            case array:get(Last, Arr) of
+                nil -> length_border(0, Last, Arr);
+                _ -> Last
+            end
     end.
 
-length_loop(I, Arr) ->
-    case array:get(I, Arr) of
-	nil -> I-1;
-	_ -> length_loop(I+1, Arr)
+%% length_border(I, J, Array) -> Border.
+%%  There is a value at I, or I is 0, and there is none at J.
+
+length_border(I, J, _) when J - I =< 1 -> I;
+length_border(I, J, Arr) ->
+    M = (I + J) div 2,
+    case array:get(M, Arr) of
+        nil -> length_border(I, M, Arr);
+        _ -> length_border(M, J, Arr)
     end.
 
 %% sort(Table [,SortFun])
