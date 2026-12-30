@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `luerl:call_function/3` with a path, and `luerl:call_method_dec/4`, exited
+  with a `badmatch` when looking up the function failed, as it can when a
+  table on the way has an `__index` metamethod. They now return the error.
 - A library function used as its own metamethod, as in
   `setmetatable(t, {__tostring = tostring})`, made `tostring(t)` call itself
   until the memory was gone. Calls from Erlang functions into Lua code can

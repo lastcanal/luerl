@@ -512,8 +512,10 @@ automatically decoded.
       LuaError :: {lua_error,term(),LuaState}.
 
 call_function(Epath, Args, St0) when is_list(Epath) ->
-    {ok,Efunc,St1} = get_table_keys(Epath, St0),
-    call_function(Efunc, Args, St1);
+    case get_table_keys(Epath, St0) of
+        {ok,Efunc,St1} -> call_function(Efunc, Args, St1);
+        LuaError -> LuaError                    %An __index can fail
+    end;
 call_function(Func, Args, St0) ->
     try
         {Ret,St1} = luerl_emul:functioncall(Func, Args, St0),
@@ -614,13 +616,16 @@ is  automatically decoded.
 ?DOC( #{group => <<"Function/Method Call functions">>} ).
 
 call_method_dec(Dobj, Dmeth, Dargs, St0) ->
-    {ok,Eobj,St1} = get_table_keys_dec(Dobj, St0),
-    {Emeth,St2} = encode(Dmeth, St1),
-    {Eargs,St3} = encode_list(Dargs, St2),
-    case call_method(Eobj, Emeth, Eargs, St3) of
-        {ok,Eret,St4} ->
-            {ok,decode_list(Eret, St4),St4};
-        LuaError -> LuaError
+    case get_table_keys_dec(Dobj, St0) of
+        {ok,Eobj,St1} ->
+            {Emeth,St2} = encode(Dmeth, St1),
+            {Eargs,St3} = encode_list(Dargs, St2),
+            case call_method(Eobj, Emeth, Eargs, St3) of
+                {ok,Eret,St4} ->
+                    {ok,decode_list(Eret, St4),St4};
+                LuaError -> LuaError
+            end;
+        LuaError -> LuaError                    %An __index can fail
     end.
 
 %% get_table_keys(Keys, State) ->
