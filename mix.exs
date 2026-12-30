@@ -8,7 +8,9 @@ defmodule Luerl.MixProject do
   # string.format fix (__tostring outside its catch-all), a hop limit for
   # __index/__newindex chains, instruction fuel, the scanner fixes, and/or single values, tonumber's base,
   # pcall's raw error object, string-library conformance, string.pack, utf8,
-  # set_max_string, and this packaging. Dropped at the 2026-12-30 rebase for
+  # set_max_string, this packaging, then fuel charged for work inside built-ins
+  # (matcher steps, ranges, sort, load; set_max_match_steps) and table length as
+  # a border found by halving (branch `table-length` is its upstream PR). Dropped at the 2026-12-30 rebase for
   # upstream's own: our gmatch and our %.0f/%.0e/%.0g. Branch `fuel` there (the
   # first three commits) is the upstream PR candidate. History: #211;
   # docs/forks.md.
