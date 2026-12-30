@@ -46,6 +46,7 @@
 -export([conv_list/2,conv_list/3]).
 
 -export([tostring/2]).
+-export([check_string_size/2]).
 
 -dialyzer({[no_return], [lua_error/2, badarg_error/3, badarith_error/3]}).
 
@@ -57,6 +58,13 @@
 %% badarith_error(What, Args, State) -> no_return().
 
 lua_error(E, St) -> error({lua_error,E,St}).
+
+%% check_string_size(Bytes, State) -> ok | no_return().
+%%  Call before building a string of Bytes bytes (luerl:set_max_string/2).
+%%  An integer is always smaller than the atom 'infinity'.
+
+check_string_size(Bytes, #luerl{max_string=Max}) when Bytes =< Max -> ok;
+check_string_size(_, St) -> lua_error(string_too_large, St).
 
 badarg_error(What, Args, St) -> lua_error({badarg,What,Args}, St). 
 

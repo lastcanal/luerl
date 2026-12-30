@@ -51,12 +51,14 @@ format(F, As, St0) ->
         error -> badarg_error(format, Call, St0);
         Fmt ->
             {Str,St1} = format_loop(Fmt, As, Call, St0, []),
+            luerl_lib:check_string_size(iolist_size(Str), St1),
             Bin = checked(fun () -> iolist_to_binary(Str) end, Call, St1),
             {[Bin],St1}
     end.
 
 format_loop([$%|Fmt0], As0, Call, St0, Acc) ->
     {Format,Fmt1} = checked(fun () -> collect(Fmt0) end, Call, St0),
+    check_field(Format, St0),                   %Before it is padded out
     {As1,St1} = tostring_arg(Format, As0, St0),
     {Out,As2,St2} = checked(fun () -> build(Format, As1, St1) end, Call, St1),
     format_loop(Fmt1, As2, Call, St2, [Out|Acc]);
@@ -86,6 +88,16 @@ checked(Fun, Call, St) ->
         throw:{error,E} -> lua_error(E, St);
         _:_ -> badarg_error(format, Call, St)
     end.
+
+%% check_field(Format, State) -> ok.
+%%  The field width and the precision say how long the result is at
+%%  least, see luerl:set_max_string/2.
+
+check_field({_,_,F,P}, St) ->
+    luerl_lib:check_string_size(max(field_size(F), field_size(P)), St).
+
+field_size(N) when is_integer(N) -> N;
+field_size(none) -> 0.
 
 %% collect(Format) -> {{C,Flags,Field,Precision},Format}.
 %%  Collect a conversion specification.

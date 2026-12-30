@@ -1320,7 +1320,9 @@ le_op(Op, A1, A2, St) ->
 
 concat_op(A1, A2, St) ->
     case luerl_lib:conv_list([A1,A2], [lua_string,lua_string]) of
-        [S1,S2] -> {value,<<S1/binary,S2/binary>>,St};
+        [S1,S2] when byte_size(S1) + byte_size(S2) =< St#luerl.max_string ->
+            {value,<<S1/binary,S2/binary>>,St};
+        [_,_] -> {error,string_too_large,St};
         error ->
             op_meta('..', A1, A2, <<"__concat">>, St)
     end.

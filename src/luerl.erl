@@ -76,6 +76,7 @@ or
 
 %% Limiting how many instructions a state may run
 -export([set_fuel/2,get_fuel/1]).
+-export([set_max_string/2,get_max_string/1]).
 
 ?DOC( """
 Create a new Lua state which is a fresh Lua VM instance.
@@ -1092,3 +1093,31 @@ Get the fuel the state has left, `infinity` when it has no limit.
 
 get_fuel(St) ->
     St#luerl.fuel.
+
+%% String size limit.
+%%
+%% Fuel counts instructions, and one instruction can build a string of
+%% any size: string.rep/2 or a loop of x = x .. x allocates gigabytes
+%% for next to no fuel. With a limit set, an operation whose result
+%% would be longer raises {lua_error, string_too_large, State} BEFORE
+%% building it. It is an ordinary Lua error, which pcall catches. The
+%% atom 'infinity' (the default) means no limit.
+%%
+%% set_max_string(Bytes, State) -> State.
+%% get_max_string(State) -> Bytes.
+
+-spec set_max_string(Bytes, LuaState) -> LuaState when
+      Bytes :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+set_max_string(Bytes, St) when is_integer(Bytes), Bytes >= 0 ->
+    St#luerl{max_string=Bytes};
+set_max_string(infinity, St) ->
+    St#luerl{max_string=infinity}.
+
+-spec get_max_string(LuaState) -> Bytes when
+      Bytes :: non_neg_integer() | infinity,
+      LuaState :: luerlstate().
+
+get_max_string(St) ->
+    St#luerl.max_string.

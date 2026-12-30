@@ -260,6 +260,7 @@ do_gsub(S, L, Pat0, R, N, St0) ->
 	{ok,{Pat1,_},_} ->
 	    Fs = gsub_match_loop(S, L, Pat1, 1, 1, N, {S, 0}),
 	    {Ps,St1} = gsub_repl_loop(Fs, S, 1, L, R, St0),
+	    luerl_lib:check_string_size(iolist_size(Ps), St1),
 	    {[iolist_to_binary(Ps),length(Fs)],St1};
 	{error,E} -> throw({error,E})
     end.
@@ -471,6 +472,7 @@ rep(_, [_,_,_|_]=As, St) ->
             MaxSize = 16#7FFFFFFE,              %2^31 - 2
             TotalSize = I * (byte_size(S) + byte_size(Sep)),
             Part = [Sep,S],
+            luerl_lib:check_string_size(min(TotalSize - byte_size(Sep), MaxSize), St),
             if TotalSize > MaxSize ->
                     badarg_error(rep, As, St);
                I > 100 ->

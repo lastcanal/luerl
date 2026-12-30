@@ -69,9 +69,9 @@ do_concat([#tref{}=Tref|As], St) ->
     case luerl_lib:conv_list(concat_args(As),
 			     [lua_string,lua_integer,lua_integer]) of
 	[Sep,I] ->
-	    {[do_concat(Arr, Dict, Sep, I, length_loop(Arr))],St};
+	    {[do_concat(Arr, Dict, Sep, I, length_loop(Arr), St)],St};
 	[Sep,I,J] ->
-	    {[do_concat(Arr, Dict, Sep, I, J)],St};
+	    {[do_concat(Arr, Dict, Sep, I, J, St)],St};
 	_ -> throw({error,{badarg,concat,As},St})
     end;
 do_concat(As, St) -> throw({error,{badarg,concat,As},St}).
@@ -84,11 +84,11 @@ do_concat(As, St) -> throw({error,{badarg,concat,As},St}).
 concat(Tref, Sep, I, St) ->
     #table{a=Arr,d=Dict} = luerl_heap:get_table(Tref, St),
     J = length_loop(Arr),
-    do_concat(Arr, Dict, Sep, I, J).
+    do_concat(Arr, Dict, Sep, I, J, St).
 
 concat(Tref, Sep, I, J, St) ->
     #table{a=Arr,d=Dict} = luerl_heap:get_table(Tref, St),
-    do_concat(Arr, Dict, Sep, I, J).
+    do_concat(Arr, Dict, Sep, I, J, St).
 
 test_concat(As) -> concat_args(As).
 
@@ -100,8 +100,10 @@ concat_args([Sep,I]) -> [Sep,I];
 concat_args([Sep,I,nil|_]) -> [Sep,I];
 concat_args([Sep,I,J|_]) -> [Sep,I,J].
 
-do_concat(Arr, Dict, Sep, I, J) ->
+do_concat(Arr, Dict, Sep, I, J, St) ->
     Conc = concat_table(Arr, Dict, I, J),
+    Size = iolist_size(Conc) + byte_size(Sep) * max(length(Conc) - 1, 0),
+    luerl_lib:check_string_size(Size, St),
     concat_join(Conc, Sep).
 
 concat_table(Arr, Dict, I, J) ->
