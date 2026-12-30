@@ -390,7 +390,8 @@ tostring(Data, St) ->
 %% tostring_meta(Arg, Meta, St0) when ?IS_FUNCTION(Meta) ->
 tostring_meta(Arg, Meta, St0) ->
     %% We will be nice here!
-    {[Ret|_],St1} = luerl_emul:functioncall(Meta, [Arg], St0),
+    {Rets,St1} = luerl_emul:functioncall(Meta, [Arg], St0),
+    Ret = first_value(Rets),
     if is_binary(Ret) -> {Ret,St1};
        is_number(Ret) -> {iolist_to_binary(io_lib:write(Ret)),St1};
        true ->

@@ -169,21 +169,12 @@ do_find(S, L, Pat0, I, false) ->		%Pattern search string
     end.
 
 %% format([Format|Args], State) -> {[String],State}.
-%%  Format a string. All errors are badarg errors.
-%%  Do all the work in luerl_string_format but generate errors here.
+%%  Format a string. All errors in the format and its arguments are
+%%  badarg errors. The work is done, and the errors are generated, in
+%%  luerl_lib_string_format.
 
-format(_, [F|As], St0) ->
-    try
-	%% io:format("format ~w\n", [element(1,luerl_lib_string_format:format(F, As, St0))]),
-	luerl_lib_string_format:format(F, As, St0)
-    catch
-	%% If we have no specific error, default is badarg.
-	throw:{error,E,St1} -> lua_error(E, St1);
-	throw:{error,E} -> lua_error(E, St0);
-	_:_ -> badarg_error(format, [F|As], St0)
-        %% ?CATCH(C, E, Stack)
-        %%     error({C,E,Stack})
-    end;
+format(_, [F|As], St) ->
+    luerl_lib_string_format:format(F, As, St);
 format(_, As, St) -> badarg_error(format, As, St).
 
 %% gmatch(String, Pattern) -> [Function].

@@ -36,22 +36,58 @@
                  C >= $a andalso C =< $f orelse
                  ?DIGIT(C))).
 
+%% format(Format, Args, State) -> {[String],State}.
+%%  An error in the format or in one of its arguments is a badarg
+%%  error on the whole call. Formatting calls Lua code in one place,
+%%  the __tostring metamethod of the argument of a %s, and that call is
+%%  kept outside the catches. So an error in the metamethod stays the
+%%  error it is, and an error of ours is raised in the state the
+%%  metamethod left. Raising it in the state we were called with would
+%%  undo everything the Lua code had done.
+
 format(F, As, St0) ->
-    {Str,St1} = format_loop(luerl_lib:arg_to_list(F), As, St0),
-    {[iolist_to_binary(Str)],St1}.
+    Call = [F|As],                              %For the badarg error
+    case luerl_lib:arg_to_list(F) of
+        error -> badarg_error(format, Call, St0);
+        Fmt ->
+            {Str,St1} = format_loop(Fmt, As, Call, St0, []),
+            Bin = checked(fun () -> iolist_to_binary(Str) end, Call, St1),
+            {[Bin],St1}
+    end.
 
-format_loop(Fmt, As, St) -> format_loop(Fmt, As, St, []).
-
-format_loop([$%|Fmt0], As0, St0, Acc) ->
-    {Format,Fmt1} = collect(Fmt0),
-    {Out,As1,St1} = build(Format, As0, St0),
-    format_loop(Fmt1, As1, St1, [Out|Acc]);
-format_loop([$\\,C|Fmt], As, St, Acc) ->
-    format_loop(Fmt, As, St, [C|Acc]);
-format_loop([C|Fmt], As, St, Acc) ->
-    format_loop(Fmt, As, St, [C|Acc]);
-format_loop([], _, St, Acc) ->                 %Ignore extra arguments
+format_loop([$%|Fmt0], As0, Call, St0, Acc) ->
+    {Format,Fmt1} = checked(fun () -> collect(Fmt0) end, Call, St0),
+    {As1,St1} = tostring_arg(Format, As0, St0),
+    {Out,As2,St2} = checked(fun () -> build(Format, As1, St1) end, Call, St1),
+    format_loop(Fmt1, As2, Call, St2, [Out|Acc]);
+format_loop([$\\,C|Fmt], As, Call, St, Acc) ->
+    format_loop(Fmt, As, Call, St, [C|Acc]);
+format_loop([C|Fmt], As, Call, St, Acc) ->
+    format_loop(Fmt, As, Call, St, [C|Acc]);
+format_loop([], _, _, St, Acc) ->               %Ignore extra arguments
     {lists:reverse(Acc),St}.
+
+%% tostring_arg(Format, Args, State) -> {Args,State}.
+%%  Replace the argument of a %s with its string. This is where the
+%%  __tostring metamethod is called.
+
+tostring_arg({$s,_,_,_}, [A|As], St0) ->
+    {S,St1} = luerl_lib:tostring(A, St0),
+    {[S|As],St1};
+tostring_arg(_, As, St) -> {As,St}.
+
+%% checked(Fun, Call, State) -> Value.
+%%  Do one step of the formatting, a step which calls no Lua code. If
+%%  it has no specific error then the default is badarg.
+
+checked(Fun, Call, St) ->
+    try
+        Fun()
+    catch
+        throw:{error,E,St1} -> lua_error(E, St1);
+        throw:{error,E} -> lua_error(E, St);
+        _:_ -> badarg_error(format, Call, St)
+    end.
 
 %% collect(Format) -> {{C,Flags,Field,Precision},Format}.
 %%  Collect a conversion specification.
@@ -385,15 +421,15 @@ sign(Fl, _) ->
        true -> ""
     end.
 
-%% format_s(Flags, Field, Precision, Argument, State) -> {String,State}.
+%% format_s(Flags, Field, Precision, String, State) -> {String,State}.
+%%  The argument is already a string, see tostring_arg/3.
 
-format_s(Fl, Fw, P, A, St0) ->
-    {S0,St1} = luerl_lib:tostring(A, St0),
+format_s(Fl, Fw, P, S0, St1) when is_binary(S0) ->
     %% If any field and there is a 0 in the string then we have an error.
     %% Lua wants this.
     Fargs = (Fl =/= ?FL_NONE) orelse (Fw =/= none) orelse (P =/= none),
     case Fargs andalso binary:match(S0, <<0>>) =/= nomatch of
-        true -> badarg_error(format, ['s',A], St1);
+        true -> badarg_error(format, ['s',S0], St1);
         false -> false
     end,
     S1 = trim_bin(S0, P),

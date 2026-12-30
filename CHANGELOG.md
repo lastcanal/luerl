@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `string.format("%s", v)` turned any error in the `__tostring` metamethod of
+  `v` into a bad argument error, raised in the state from before the call, so
+  everything the metamethod had done was undone. The error is now the
+  metamethod's own, and what it did is kept. A `__tostring` which returns
+  nothing is an error and no longer crashes.
 - local function losing its name in luerl:get_stacktrace/1
 - `string.format("%.0f", ...)` (and `%.0e`, `%.0g`) raised `badarg` instead
   of formatting, because Erlang's own `io_lib:format("~.*f"/"~.*e"/"~.*g", ...)`
