@@ -34,3 +34,30 @@ plain_empty_test_() ->
      ?_assertEqual([3,2], find([<<"abc">>,<<>>,3])),
      %% And non-empty plain searches are unchanged.
      ?_assertEqual([2,3], find([<<"a.c.">>,<<".c">>,1,true]))].
+
+%% An anchored pattern matches where the search starts or not at all,
+%% and is not tried anywhere else.
+
+anchored_test_() ->
+    Do = fun (Src) ->
+		 {ok,Ret,_} = luerl:do(Src, luerl:init()),
+		 Ret
+	 end,
+    [?_assertEqual([1,1], find([<<"abc">>,<<"^a">>])),
+     ?_assertEqual([nil], find([<<"abc">>,<<"^b">>])),
+     ?_assertEqual([2,2], find([<<"abc">>,<<"^b">>,2])),
+     ?_assertEqual([nil], find([<<"abc">>,<<"^a">>,2])),
+     ?_assertEqual([4,3], find([<<"abc">>,<<"^">>,4])),
+     ?_assertEqual([1,0], find([<<>>,<<"^">>])),
+     ?_assertEqual([<<"-aa">>,1], Do(<<"return string.gsub('aaa', '^a', '-')">>)),
+     ?_assertEqual([<<"aaa">>,0], Do(<<"return string.gsub('aaa', '^b', '-')">>)),
+     ?_assertEqual([<<"-">>,1], Do(<<"return string.gsub('', '^', '-')">>)),
+     ?_assertEqual([1], Do(<<"local n = 0 for w in string.gmatch('aaa', '^a') do "
+			     "n = n + 1 end return n">>)),
+     {"a megabyte that does not match",
+      fun () ->
+	      S = binary:copy(<<"a">>, 1 bsl 20),
+	      {Us,Ret} = timer:tc(fun () -> find([S,<<"^b">>]) end),
+	      ?assertEqual([nil], Ret),
+	      ?assert(Us < 10000)
+      end}].

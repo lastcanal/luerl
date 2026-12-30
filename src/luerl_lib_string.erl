@@ -275,6 +275,8 @@ gsub_match_loop(S, L, Pat, I, C, N, Orig) ->
     gsub_match_loop(S, L, Pat, I, C, N, Orig, none).
 
 gsub_match_loop(_, _, _, _, C, N, _Orig, _LastMatch) when C > N -> [];
+gsub_match_loop(_, _, ['^'|_], I, _, _, _Orig, _LastMatch) when I > 1 ->
+    [];						%Anchored, only at the start
 gsub_match_loop(<<>>, _, Pat, I, _, _, Orig, LastMatch) ->
     case match_pat(<<>>, Pat, I, Orig) of
 	{match,_Cas,_,I} when I =:= LastMatch -> [];  %Reject: same as last
@@ -429,8 +431,10 @@ do_match(S, L, Pat0, I) ->
     end.
 
 %% match_loop(String, Length, Pattern, Index) -> Cas | [].
-%% Step down the string trying to find a match.
+%% Step down the string trying to find a match. An anchored pattern
+%% can only match where we start, so we stop there.
 
+match_loop(_, _, ['^'|_], I, _) when I > 1 -> [];
 match_loop(S, L, Pat, I, Orig) when I > L ->	%It can still match at end!
     case match_pat(S, Pat, I, Orig) of
 	{match,Cas,_,_} -> Cas;
